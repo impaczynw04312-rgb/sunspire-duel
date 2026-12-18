@@ -293,8 +293,8 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
       ctx.font = `900 ${clamp(w * 0.062, 7, 10.5)}px Verdana, Geneva, sans-serif`;
       const pw = ctx.measureText(label).width + 12;
       if (px + pw > x + w * 0.94) break;
-      panel(ctx, px, y + h * 0.82, pw, h * 0.07, h * 0.035, suit.soft, suit.color, 1.2);
-      text(ctx, label, px + pw / 2, y + h * 0.856, clamp(w * 0.062, 7, 10.5), suit.deep);
+      panel(ctx, px, y + h * 0.79, pw, h * 0.065, h * 0.032, suit.soft, suit.color, 1.2);
+      text(ctx, label, px + pw / 2, y + h * 0.823, clamp(w * 0.062, 7, 10.5), suit.deep);
       px += pw + 5;
     }
   }
@@ -306,7 +306,7 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   if (def.type === 'creature') {
     const atk = inst.atk !== undefined ? inst.atk : def.atk;
     const hp = inst.hp !== undefined ? inst.hp : def.hp;
-    const br = clamp(w * 0.165, 13, 26);
+    const br = clamp(w * 0.155, 13, 23);
     // attack sword badge
     ctx.beginPath(); ctx.arc(x + br * 0.95, y + h - br * 0.95, br, 0, 7);
     ctx.fillStyle = '#f59e0b'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
