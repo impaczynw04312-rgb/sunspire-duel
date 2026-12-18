@@ -580,7 +580,7 @@ function drawTitle(t) {
   const fan = ['sun-queen', 'tide-leviathan', 'thorn-elder', 'star-sovereign', 'sun-dragon'];
   fan.forEach((id, i) => {
     ctx.save();
-    ctx.translate(640 + (i - 2) * 205, 400 + Math.abs(i - 2) * 26 + Math.sin(t * 1.6 + i) * 5);
+    ctx.translate(640 + (i - 2) * 205, 416 + Math.abs(i - 2) * 24 + Math.sin(t * 1.6 + i) * 5);
     ctx.rotate((i - 2) * 0.13);
     drawCard(ctx, CARD_BY_ID[id], -84, -118, 168, 236, { t });
     ctx.restore();
