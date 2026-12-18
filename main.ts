@@ -2,20 +2,28 @@
 // best-card-game contest. Climb a ladder of six rivals (Pip the Page,
 // Marina Mist, Old Bramble, Vesper Vale, Solenne Queen of Noon, and The
 // Undertow), each with a themed deck and a face-up hand you can read and
-// plan around. Thirty-six invented cards across four suits (Sun, Tide,
+// plan around. Forty-four invented cards across four suits (Sun, Tide,
 // Thorn, Star) — creatures with cost / attack / health and Guard, Shield,
 // Poison, Swift and Bloom keywords, plus damage, freeze, heal, draw and
 // buff spells — all painted procedurally on canvas (foxes, kraken, comet
 // moths, a honey bear who is the honey). Play same-suit cards back-to-back
 // to build a Suit Chain for bonus score and a bonus draw at x3; spend a
 // growing energy curve and a 2-energy hero power; watch the duel log,
-// life bars, deck/discard piles and floating damage. Campaign ladder with
-// stars and unlocks, a date-seeded Daily Duel, three difficulties, a
-// 36-card codex with suit filters, 18 achievements, opening-hand mulligan,
-// synthesized WebAudio, full keyboard + mouse play and a localStorage save.
-// Title screen, campaign map, a table showing both hands and both boards
-// with readable costs/values and life totals, and distinct win and loss
-// screens with score breakdowns.
+// life bars, deck/discard piles and floating damage. After every campaign
+// win, draft 1 of 3 rewards: a permanent Relic passive (eight to collect:
+// +life, bigger opening hand, cheaper/stronger Spark, Guard+Shield banner,
+// turn-start healing, doubled chain score) or a card added to your deck
+// for good. Every duel rolls an Omen (Solar Wind, High Tide, Bramble Rain,
+// Starfall, Ember Storm, Calm Dawn) that bends the rules for both sides,
+// and a Rival Intent telegraph reads their face-up hand and board to warn
+// of next turn's damage, biggest spell and best play (red LETHAL alarm
+// included). Campaign ladder with stars and unlocks, a date-seeded Daily
+// Duel, three difficulties, a 44-card codex with suit filters, 22
+// achievements, opening-hand mulligan, synthesized WebAudio, full keyboard
+// + mouse play and a localStorage save. Title screen, campaign map, reward
+// draft screen, a table showing both hands and both boards with readable
+// costs/values, life totals, chain meter, Omen/Relics/Intent sidebar, and
+// distinct win and loss screens with score breakdowns.
 // This entrypoint hands the static game/ folder in: it copies game/ and
 // screenshots/ to the output directory and writes dossier.json for the judge,
 // exactly as the kit below describes.
