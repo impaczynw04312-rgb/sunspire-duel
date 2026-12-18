@@ -582,6 +582,7 @@ function finishDuel(won) {
   result = { won, stars, score: duel.score, rival: duel.rival, rivalIdx: duel.rivalIdx,
     turn: duel.turn, lifeLeft, maxLife: duel.player.maxLife, stats: { ...duel.stats }, newAchievements: duel.newAchievements.slice(), daily: duel.daily,
     omen: duel.omen, relics: save.relics.slice(), reward: won && !duel.daily };
+  if (result.reward) draft = { choices: rollDraftChoices(), rivalIdx: duel.rivalIdx, picked: -1, forDuel: duel.id };
   const id = duel.id;
   setTimeout(() => { if (duel && duel.id === id) { screen = 'result'; announce(won ? `Victory over ${duel.rival.name}!` : `Defeat. ${duel.rival.name} wins this time.`); } }, 1400);
   banner(won ? 'VICTORY!' : 'DEFEAT', won ? '#16a34a' : '#dc2626', 1.4);
@@ -680,7 +681,9 @@ function rivalIntent() {
 }
 
 // ---------------- reward draft (pick 1 of 3 after a campaign win) ----------------
-function openDraft(rivalIdx) {
+// Choices are rolled the moment you win, so the victory screen can preview
+// exactly what is on offer before you claim.
+function rollDraftChoices() {
   const rng = mulberry32((Math.random() * 1e9) | 0);
   const relicPool = shuffle(RELICS.filter((r) => !hasRelic(r.id)).map((r) => r.id), rng);
   const cardPool = shuffle(CARDS.filter((c) => c.rarity === 'epic' || c.rarity === 'legend' || c.rarity === 'rare').map((c) => c.id), rng);
@@ -689,7 +692,12 @@ function openDraft(rivalIdx) {
   choices.push({ kind: 'card', id: cardPool[0] });
   if (relicPool[1]) choices.push({ kind: 'relic', id: relicPool[1] });
   else choices.push({ kind: 'card', id: cardPool[1] });
-  draft = { choices, rivalIdx, picked: -1 };
+  return choices;
+}
+function openDraft(rivalIdx) {
+  if (!draft || draft.rivalIdx !== rivalIdx || draft.picked >= 0 || draft.forDuel !== (duel && duel.id)) {
+    draft = { choices: rollDraftChoices(), rivalIdx, picked: -1, forDuel: duel && duel.id };
+  }
   screen = 'draft';
   announce('Choose one reward: a permanent Relic, or a card for your deck.');
 }
@@ -722,14 +730,17 @@ function heroPos(side) {
 function handLayout(side) {
   const n = side.hand.length; const out = [];
   if (side === duel.player) {
-    const w = 152, h = 212;
-    const spacing = n <= 1 ? 0 : Math.min(w * 0.94, (MAIN_W - 170 - w) / (n - 1));
+    // 144-wide cards with real gaps: a 6-card hand fits the table with no
+    // overlap, so every name/cost/value stays readable (overlap only at 7+).
+    const w = 144, h = 200;
+    const spacing = n <= 1 ? 0 : Math.min(w + 4, (872 - w) / (n - 1));
     const total = w + spacing * (n - 1);
-    const x0 = 158 + (MAIN_W - 168 - total) / 2;
-    for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 492, w, h });
+    const x0 = 140 + (872 - total) / 2;
+    for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 502, w, h });
   } else {
-    const w = 82, h = 104;
-    const spacing = n <= 1 ? 0 : Math.min(w * 1.04, (MAIN_W - 300 - w) / (n - 1));
+    // the rival hand is face-up information — keep it big enough to read
+    const w = 94, h = 108;
+    const spacing = n <= 1 ? 0 : Math.min(w + 4, (MAIN_W - 300 - w) / (n - 1));
     const total = w + spacing * (n - 1);
     const x0 = 168 + (MAIN_W - 190 - total) / 2;
     for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 62, w, h });
@@ -738,11 +749,11 @@ function handLayout(side) {
 }
 function boardLayout(side) {
   const n = side.board.length; const out = [];
-  const w = 110, h = 142;
-  const spacing = w + 14;
+  const w = 116, h = 140;
+  const spacing = w + 10;
   const total = n ? w + spacing * (n - 1) : 0;
   const x0 = 150 + (MAIN_W - 170 - total) / 2;
-  const y = side === duel.player ? 330 : 172;
+  const y = side === duel.player ? 324 : 174;
   for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y, w, h });
   return out;
 }
@@ -848,11 +859,11 @@ function drawTitle(t) {
   panel(ctx, 330, 262, 620, 40, 20, 'rgba(255,251,235,.92)', '#f59e0b', 2);
   text(ctx, `${CARDS.length} cards · ${RIVALS.length} rival ports · Deckbuilder · ${RELICS.length} Relics · ${OMENS.length} weather Omens`, 640, 283, 17.5, '#7c2d12');
   const beaten = RIVALS.filter((r) => save.stars[r.id]).length;
-  button(490, 540, 300, 58, beaten ? '▶  CONTINUE THE LADDER' : '▶  START THE LADDER', () => { screen = 'campaign'; }, { size: 21 });
-  button(224, 614, 196, 46, '🗺 CAMPAIGN', () => { screen = 'campaign'; }, { color: '#38bdf8', fg: '#082f49', size: 17 });
-  button(436, 614, 196, 46, '⚓ DECKBUILDER', () => openDeckbuilder(), { color: '#fbbf24', fg: '#451a03', size: 17 });
-  button(648, 614, 196, 46, '🂡 CARD CODEX', () => { screen = 'codex'; }, { color: '#4ade80', fg: '#052e16', size: 17 });
-  button(860, 614, 196, 46, '❓ HOW TO PLAY', () => { helpReturn = 'title'; screen = 'help'; }, { color: '#c084fc', fg: '#3b0764', size: 17 });
+  button(490, 548, 300, 58, beaten ? '▶  CONTINUE THE LADDER' : '▶  START THE LADDER', () => { screen = 'campaign'; }, { size: 21 });
+  button(224, 622, 196, 46, '🗺 CAMPAIGN', () => { screen = 'campaign'; }, { color: '#38bdf8', fg: '#082f49', size: 17 });
+  button(436, 622, 196, 46, '⚓ DECKBUILDER', () => openDeckbuilder(), { color: '#fbbf24', fg: '#451a03', size: 17 });
+  button(648, 622, 196, 46, '🂡 CARD CODEX', () => { screen = 'codex'; }, { color: '#4ade80', fg: '#052e16', size: 17 });
+  button(860, 622, 196, 46, '❓ HOW TO PLAY', () => { helpReturn = 'title'; screen = 'help'; }, { color: '#c084fc', fg: '#3b0764', size: 17 });
   // stats strip
   const rank = seasonRank();
   pill(ctx, 28, 24, `♛ Ports beaten ${beaten}/${RIVALS.length} · ${rank.name}`, 'rgba(255,251,235,.94)', '#92400e', 15);
@@ -862,6 +873,12 @@ function drawTitle(t) {
   pill(ctx, 28, 176, `⚔ Wins ${save.wins} · Losses ${save.losses} · Streak ${save.streak}`, 'rgba(255,251,235,.94)', '#92400e', 15);
   pill(ctx, 28, 214, `✦ Relics ${save.relics.length}/${RELICS.length} · Deck ${playerDeckIds().length} · Seen ${save.seenCards.length}/${CARDS.length}`, 'rgba(255,251,235,.94)', '#92400e', 15);
   button(1112, 24, 140, 40, save.muted ? '🔇 MUTED (M)' : '🔊 SOUND (M)', toggleMute, { color: '#fffbeb', fg: '#92400e', size: 14 });
+  const di = dailyRivalIdx();
+  const dailyDone = save.dailyWins.includes(new Date().toISOString().slice(0, 10));
+  button(1092, 76, 160, 44, `☼ DAILY DUEL${dailyDone ? ' ✓' : ''}`,
+    () => startDuel(di, { daily: true, seed: hashStr('daily-duel-' + new Date().toISOString().slice(0, 10)) }),
+    { color: '#38bdf8', fg: '#082f49', size: 15 });
+  pill(ctx, 1092, 128, `today: ${RIVALS[di].name}`, 'rgba(255,251,235,.94)', '#075985', 13);
   text(ctx, 'Keyboard + mouse · no network · your save lives in this browser', 640, 700, 13.5, 'rgba(69,26,3,.75)', 'center', 700);
 }
 function toggleMute() {
@@ -1085,9 +1102,9 @@ function drawDeckbuilder(t) {
     const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
     drawCard(ctx, c, x, y, w, h, { t, lift: hover ? 5 : 0, selected: n > 0, dim: n >= max && !hover });
     if (n > 0) {
-      ctx.beginPath(); ctx.arc(x + w - 14, y + 14, 14, 0, 7);
+      ctx.beginPath(); ctx.arc(x + w - 14, y + h * 0.2, 14, 0, 7);
       ctx.fillStyle = '#16a34a'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
-      text(ctx, `×${n}`, x + w - 14, y + 14.5, 14, '#ffffff');
+      text(ctx, `×${n}`, x + w - 14, y + h * 0.2 + 0.5, 14, '#ffffff');
     }
     if (save.seenCards.includes(c.id)) text(ctx, '✓ seen', x + w / 2, y + h + 1, 0.1, 'rgba(0,0,0,0)');
     buttons.push({ x, y, w, h, label: 'Add ' + c.name, disabled: n >= max || deckEdit.length >= 40,
@@ -1321,12 +1338,12 @@ function drawDuel(t) {
   ctx.fillStyle = 'rgba(255,255,255,.06)';
   for (let i = 0; i < 40; i++) { ctx.beginPath(); ctx.arc((i * 173) % MAIN_W, (i * 97) % H, 3, 0, 7); ctx.fill(); }
   // board zones
-  panel(ctx, 156, 164, MAIN_W - 176, 158, 20, 'rgba(127,29,29,.28)', 'rgba(254,202,202,.55)', 2);
-  panel(ctx, 156, 322, MAIN_W - 176, 158, 20, 'rgba(20,83,45,.32)', 'rgba(187,247,208,.55)', 2);
-  text(ctx, `${duel.rival.name.toUpperCase()}'S BOARD`, 176, 182, 13, 'rgba(254,226,226,.9)', 'left');
-  text(ctx, 'YOUR BOARD', 176, 340, 13, 'rgba(220,252,231,.9)', 'left');
-  if (!duel.enemy.board.length) text(ctx, '— no creatures —', 572, 243, 17, 'rgba(255,255,255,.55)');
-  if (!duel.player.board.length) text(ctx, '— play a creature from your hand —', 572, 401, 17, 'rgba(255,255,255,.6)');
+  panel(ctx, 156, 166, MAIN_W - 176, 152, 20, 'rgba(127,29,29,.28)', 'rgba(254,202,202,.55)', 2);
+  panel(ctx, 156, 320, MAIN_W - 176, 150, 20, 'rgba(20,83,45,.32)', 'rgba(187,247,208,.55)', 2);
+  text(ctx, 'RIVAL BOARD', 176, 184, 13, 'rgba(254,226,226,.9)', 'left');
+  text(ctx, 'YOUR BOARD', 176, 338, 13, 'rgba(220,252,231,.9)', 'left');
+  if (!duel.enemy.board.length) text(ctx, '— no creatures —', 572, 244, 17, 'rgba(255,255,255,.55)');
+  if (!duel.player.board.length) text(ctx, '— play a creature from your hand —', 572, 394, 17, 'rgba(255,255,255,.6)');
 
   // header
   panel(ctx, 0, 0, W, 42, 0, 'rgba(28,25,23,.88)', null);
@@ -1338,10 +1355,10 @@ function drawDuel(t) {
 
   // nine-port progress strip under the header
   RIVALS.forEach((r, i) => {
-    const cx = 196 + i * 88, cy = 53;
+    const cx = 196 + i * 88, cy = 52;
     if (i > 0) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2.5; ctx.setLineDash([2, 6]);
       ctx.beginPath(); ctx.moveTo(cx - 88, cy); ctx.lineTo(cx, cy); ctx.stroke(); ctx.setLineDash([]); }
-    ctx.beginPath(); ctx.arc(cx, cy, i === duel.rivalIdx ? 11 : 8, 0, 7);
+    ctx.beginPath(); ctx.arc(cx, cy, i === duel.rivalIdx ? 10 : 8, 0, 7);
     ctx.fillStyle = save.stars[r.id] ? '#f59e0b' : i === duel.rivalIdx ? '#ef4444' : 'rgba(255,255,255,.35)';
     ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
     text(ctx, String(i + 1), cx, cy + 0.5, i === duel.rivalIdx ? 12 : 10, '#ffffff');
@@ -1369,10 +1386,10 @@ function drawDuel(t) {
     const isTarget = spellTargeting || targets.some((x) => x.kind === 'minion' && x.inst === inst);
     drawCard(ctx, inst, r.x, r.y, r.w, r.h, { t, selected: isTarget });
     if (isTarget) { panel(ctx, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 14, null, '#ef4444', 4);
-      text(ctx, '🎯', r.x + r.w / 2, r.y - 14, 20, '#ffffff'); }
-    if (isGuard(inst)) { ctx.beginPath(); ctx.arc(r.x + r.w - 15, r.y + 15, 14, 0, 7);
+      text(ctx, '🎯', r.x + r.w / 2, r.y + r.h * 0.42, 30, '#ffffff'); }
+    if (isGuard(inst)) { ctx.beginPath(); ctx.arc(r.x + r.w - 2, r.y + r.h * 0.46, 14, 0, 7);
       ctx.fillStyle = '#7c2d12'; ctx.fill(); ctx.strokeStyle = '#ffedd5'; ctx.lineWidth = 2; ctx.stroke();
-      text(ctx, '🛡', r.x + r.w - 15, r.y + 16, 15, '#ffedd5'); }
+      text(ctx, '🛡', r.x + r.w - 2, r.y + r.h * 0.46 + 1, 15, '#ffedd5'); }
   });
   // player board
   const pb = boardLayout(duel.player);
@@ -1381,10 +1398,13 @@ function drawDuel(t) {
     const ready = duel.phase === 'player' && canAttack(inst);
     drawCard(ctx, inst, r.x, r.y, r.w, r.h, { t, selected: duel.selectedAttacker === i,
       playable: ready && duel.selectedAttacker !== i, dim: duel.phase === 'player' && !canAttack(inst) && !inst.frozen });
-    if (ready) text(ctx, '⚔ READY', r.x + r.w / 2, r.y - 13, 14.5, '#fde047');
-    if (isGuard(inst)) { ctx.beginPath(); ctx.arc(r.x + r.w - 15, r.y + 15, 14, 0, 7);
+    if (ready) { ctx.font = '800 12.5px Verdana, Geneva, sans-serif';
+      const rw = ctx.measureText('⚔ READY').width + 16;
+      panel(ctx, r.x + r.w / 2 - rw / 2, r.y + r.h - 17, rw, 21, 10, 'rgba(20,83,45,.96)', '#fde047', 1.5);
+      text(ctx, '⚔ READY', r.x + r.w / 2, r.y + r.h - 6, 12.5, '#fde047'); }
+    if (isGuard(inst)) { ctx.beginPath(); ctx.arc(r.x + r.w - 2, r.y + r.h * 0.46, 14, 0, 7);
       ctx.fillStyle = '#14532d'; ctx.fill(); ctx.strokeStyle = '#dcfce7'; ctx.lineWidth = 2; ctx.stroke();
-      text(ctx, '🛡', r.x + r.w - 15, r.y + 16, 15, '#dcfce7'); }
+      text(ctx, '🛡', r.x + r.w - 2, r.y + r.h * 0.46 + 1, 15, '#dcfce7'); }
   });
   // player hand
   const ph = handLayout(duel.player);
@@ -1403,29 +1423,32 @@ function drawDuel(t) {
       playable, dim: duel.phase === 'player' && !playable,
       keyHint: String(i + 1) });
   }
-  if (!duel.player.hand.length && duel.phase !== 'over') text(ctx, 'Your hand is empty — end turn to draw.', 572, 580, 18, 'rgba(255,255,255,.85)');
-  if (duel.chain >= 1 && duel.phase === 'player' && duel.player.hand.some((c) => c.def.suit === duel.chainSuit)) {
-    const label = `⛓ play another ${SUITS[duel.chainSuit].name} card → CHAIN ×${duel.chain + 1}${duel.chain === 2 ? ' + draw!' : ''}`;
-    ctx.font = '800 13px Verdana, Geneva, sans-serif';
-    const pw = ctx.measureText(label).width + 24;
-    pill(ctx, 572 - pw / 2, 462, label, SUITS[duel.chainSuit].deep, '#ffffff', 13);
-  }
+  if (!duel.player.hand.length && duel.phase !== 'over') text(ctx, 'Your hand is empty — end turn to draw.', 572, 590, 18, 'rgba(255,255,255,.85)');
 
   drawSidebar(t);
-  // centre prompts
-  if (spellTargeting) {
-    const def = duel.player.hand[duel.targetingSpell]?.def;
-    panel(ctx, 262, 292, 620, 44, 22, 'rgba(127,29,29,.95)', '#fca5a5', 2.5);
-    text(ctx, def && def.fx && def.fx.kind === 'buffOne'
-      ? `✦ ${def.name}: click one of YOUR creatures (Esc cancels)`
-      : `🎯 ${def ? def.name : 'Spell'}: click an enemy creature or the rival hero (Esc cancels)`, 572, 315, 17, '#ffffff');
-  } else if (duel.selectedAttacker >= 0 && duel.phase === 'player') {
-    const m = duel.player.board[duel.selectedAttacker];
-    panel(ctx, 292, 292, 560, 44, 22, 'rgba(69,26,3,.95)', '#fde047', 2.5);
-    text(ctx, `⚔ ${m ? m.def.name : ''} attacks… click a 🎯 target (Esc cancels)`, 572, 315, 17, '#fef9c3');
-  } else if (duel.chain >= 2 && duel.phase === 'player') {
-    panel(ctx, 402, 292, 340, 44, 22, 'rgba(255,251,235,.96)', SUITS[duel.chainSuit].color, 3);
-    text(ctx, `⛓ SUIT CHAIN ×${duel.chain} (${SUITS[duel.chainSuit].name})${duel.chain === 2 ? ' — one more draws!' : ''}`, 572, 315, 17.5, SUITS[duel.chainSuit].deep);
+  // prompt bar in the gap between your board and your hand — it never covers
+  // a card, so both boards stay fully readable while you aim.
+  const prompt = spellTargeting
+    ? (() => { const def = duel.player.hand[duel.targetingSpell]?.def;
+        return def && def.fx && def.fx.kind === 'buffOne'
+          ? `✦ ${def.name}: click one of YOUR creatures (Esc cancels)`
+          : `🎯 ${def ? def.name : 'Spell'}: click an enemy creature or the rival hero (Esc cancels)`; })()
+    : duel.selectedAttacker >= 0 && duel.phase === 'player'
+      ? `⚔ ${duel.player.board[duel.selectedAttacker]?.def.name || ''} attacks… click a 🎯 target (Esc cancels)`
+      : null;
+  if (prompt) {
+    ctx.font = '800 16px Verdana, Geneva, sans-serif';
+    const pw = Math.min(860, ctx.measureText(prompt).width + 44);
+    panel(ctx, 572 - pw / 2, 470, pw, 30, 15, spellTargeting ? 'rgba(127,29,29,.96)' : 'rgba(69,26,3,.96)',
+      spellTargeting ? '#fca5a5' : '#fde047', 2.5);
+    text(ctx, prompt, 572, 486, 16, '#fef9c3');
+  } else if (duel.chain >= 1 && duel.phase === 'player' && duel.player.hand.some((c) => c.def.suit === duel.chainSuit)) {
+    const label = duel.chain >= 2
+      ? `⛓ SUIT CHAIN ×${duel.chain} (${SUITS[duel.chainSuit].name}) — play another ${SUITS[duel.chainSuit].name} card → ×${duel.chain + 1}${duel.chain === 2 ? ' + bonus draw!' : ''}`
+      : `⛓ play another ${SUITS[duel.chainSuit].name} card → CHAIN ×${duel.chain + 1}`;
+    ctx.font = '800 14.5px Verdana, Geneva, sans-serif';
+    const pw = ctx.measureText(label).width + 24;
+    pill(ctx, 572 - pw / 2, 471, label, SUITS[duel.chainSuit].deep, '#ffffff', 14.5);
   }
 
   // particles + floaters
@@ -1478,7 +1501,7 @@ function drawSidebar(t) {
     text(ctx, label, x + 2, y, 12.5, '#e7e5e4', 'left');
     panel(ctx, x + 62, y - 9, w - 104, 18, 9, 'rgba(255,255,255,.18)', null);
     panel(ctx, x + 62, y - 9, Math.max(0, (w - 104) * clamp(life / max, 0, 1)), 18, 9, color, null);
-    text(ctx, `${Math.max(0, life)}♥`, x + w - 2, y, 14, '#ffffff', 'right');
+    text(ctx, `${Math.max(0, life)}♥`, x + w - 2, y, 15.5, '#ffffff', 'right');
   };
   bar(150, 'RIVAL', duel.enemy.life, duel.enemy.maxLife, '#ef4444');
   bar(174, 'YOU', duel.player.life, duel.player.maxLife, '#22c55e');
@@ -1522,21 +1545,21 @@ function drawSidebar(t) {
       : `🃏 nothing affordable at ${intent.nextEnergy}◆!`,
   ];
   intentLines.forEach((l, i) => {
-    ctx.font = '700 11.5px Verdana, Geneva, sans-serif';
+    ctx.font = '700 12px Verdana, Geneva, sans-serif';
     let s = l;
     while (ctx.measureText(s).width > w - 16 && s.length > 4) s = s.slice(0, -2);
     if (s !== l) s += '…';
-    text(ctx, s, x + 8, 356 + i * 18, 11.5, '#fef9c3', 'left', 700);
+    text(ctx, s, x + 8, 356 + i * 18, 12, '#fef9c3', 'left', 700);
   });
   // combat log
   panel(ctx, x, 400, w, 70, 14, 'rgba(255,251,235,.07)', 'rgba(255,255,255,.22)', 1.5);
   const lines = duel.log.slice(-3);
   lines.forEach((l, i) => {
-    ctx.font = '700 11px Verdana, Geneva, sans-serif';
+    ctx.font = '700 11.5px Verdana, Geneva, sans-serif';
     let s = l;
     while (ctx.measureText(s).width > w - 16 && s.length > 4) s = s.slice(0, -2);
     if (s !== l) s += '…';
-    text(ctx, s, x + 8, 418 + i * 18, 11, i === lines.length - 1 ? '#fef9c3' : 'rgba(231,229,228,.82)', 'left', 700);
+    text(ctx, s, x + 8, 418 + i * 18, 11.5, i === lines.length - 1 ? '#fef9c3' : 'rgba(231,229,228,.82)', 'left', 700);
   });
   // actions
   const myTurn = duel.phase === 'player';
@@ -1610,9 +1633,12 @@ function drawHoverPreview(t) {
 function drawDraft(t) {
   skyBackground(t);
   const rival = RIVALS[draft.rivalIdx];
-  textShadow(ctx, '🎁 CHOOSE YOUR REWARD', 640, 56, 44, '#7c2d12');
-  text(ctx, `${rival.name} is beaten! Pick 1 of 3 — Relics are permanent passives, drafted cards join your deck (${playerDeckIds().length} cards) for every future duel.`,
-    640, 96, 16, '#57534e', 'center', 700);
+  const won = result && result.won && result.rivalIdx === draft.rivalIdx;
+  textShadow(ctx, won ? '🏆 VICTORY! CHOOSE YOUR REWARD' : '🎁 CHOOSE YOUR REWARD', 640, 56, won ? 40 : 44, '#7c2d12');
+  text(ctx, won
+    ? `${rival.name} is beaten ${'★'.repeat(result.stars)}${'☆'.repeat(3 - result.stars)} · score ${result.score.toLocaleString()} · ${result.lifeLeft}♥ left — pick 1 of 3: Relics are permanent, drafted cards join your deck (${playerDeckIds().length} cards).`
+    : `${rival.name} is beaten! Pick 1 of 3 — Relics are permanent passives, drafted cards join your deck (${playerDeckIds().length} cards) for every future duel.`,
+    640, 96, 15.5, '#57534e', 'center', 700);
   // current relics strip
   if (save.relics.length) {
     let px = 640 - (save.relics.length * 128) / 2;
@@ -1732,9 +1758,52 @@ function drawResult(t) {
   if (r.newAchievements.length) {
     text(ctx, '🏆 New: ' + r.newAchievements.map((a) => a.name).join(' · '), 720, 566, 15.5, '#b45309');
   }
+  // right column: the reward draft on offer after a win, else your season record
+  const rx = 1056, rw = 196;
+  panel(ctx, rx, 66, rw, 588, 24, 'rgba(255,251,235,.96)', r.won ? '#f59e0b' : '#9333ea', 3);
+  if (r.won && r.reward && draft && draft.rivalIdx === r.rivalIdx && draft.picked < 0) {
+    textShadow(ctx, '🎁 REWARD', rx + rw / 2, 102, 21, '#7c2d12');
+    textShadow(ctx, 'DRAFT', rx + rw / 2, 130, 21, '#7c2d12');
+    text(ctx, 'pick 1 of 3', rx + rw / 2, 158, 14.5, '#92400e', 'center', 700);
+    draft.choices.forEach((c, i) => {
+      const y = 182 + i * 132;
+      const isRelic = c.kind === 'relic';
+      const name = isRelic ? RELIC_BY_ID[c.id].name : CARD_BY_ID[c.id].name;
+      const col = isRelic ? RELIC_BY_ID[c.id].color : SUITS[CARD_BY_ID[c.id].suit].color;
+      panel(ctx, rx + 14, y, rw - 28, 118, 16, '#fffbeb', col, 3);
+      ctx.beginPath(); ctx.arc(rx + rw / 2, y + 38, 24, 0, 7);
+      ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.stroke();
+      text(ctx, isRelic ? RELIC_BY_ID[c.id].icon : SUITS[CARD_BY_ID[c.id].suit].glyph, rx + rw / 2, y + 39, 26, '#ffffff');
+      wrap(ctx, name, rx + rw / 2, y + 80, rw - 40, 16, '#292524', 19, 900);
+      text(ctx, isRelic ? '✦ RELIC — permanent' : `🂡 ${CARD_BY_ID[c.id].rarity.toUpperCase()} — joins deck`,
+        rx + rw / 2, y + 104, 11.5, '#78716c', 'center', 700);
+    });
+    text(ctx, 'claim below ↓', rx + rw / 2, 606, 14.5, '#b45309', 'center', 800);
+  } else {
+    const rank = seasonRank();
+    textShadow(ctx, '⚓ SEASON', rx + rw / 2, 102, 21, '#7c2d12');
+    textShadow(ctx, 'RECORD', rx + rw / 2, 130, 21, '#7c2d12');
+    text(ctx, rank.name, rx + rw / 2, 160, 15.5, '#b45309');
+    const rows = [
+      ['⚔ RECORD', `${save.wins}W – ${save.losses}L`],
+      ['🔥 STREAK', `${save.streak} · best ${save.bestStreak}`],
+      ['♛ PORTS', `${RIVALS.filter((x) => save.stars[x.id]).length}/${RIVALS.length} beaten`],
+      ['★ STARS', `${rank.stars}/${rank.maxStars}`],
+      ['✦ RELICS', `${save.relics.length}/${RELICS.length}`],
+      ['🗺 COLLECTION', `${save.seenCards.length}/${CARDS.length} seen`],
+      ['🏆 BADGES', `${save.achievements.length}/${ACHIEVEMENTS.length}`],
+      ['✦ BEST SCORE', save.bestScore.toLocaleString()],
+    ];
+    rows.forEach(([k, v], i) => {
+      const y = 186 + i * 54;
+      panel(ctx, rx + 14, y, rw - 28, 46, 12, r.won ? '#fef3c7' : '#f3e8ff', r.won ? '#fbbf24' : '#c084fc', 1.5);
+      text(ctx, k, rx + rw / 2, y + 14, 11, '#78716c');
+      text(ctx, v, rx + rw / 2, y + 33, 17, '#292524');
+    });
+  }
   const nextIdx = r.rivalIdx + 1;
   if (r.won && r.reward && !(duel && duel.rewardClaimed)) {
-    button(448, 584, 272, 54, '🎁 CLAIM REWARD — PICK 1 OF 3', () => openDraft(r.rivalIdx), { color: '#f59e0b', fg: '#451a03', size: 16 });
+    button(448, 584, 272, 54, '🎁 CLAIM REWARD (1 OF 3)', () => openDraft(r.rivalIdx), { color: '#f59e0b', fg: '#451a03', size: 15.5 });
   } else if (r.won && nextIdx < RIVALS.length && !r.daily) {
     button(448, 584, 272, 54, `▶ NEXT: ${RIVALS[nextIdx].name.toUpperCase()}`, () => startDuel(nextIdx), { color: '#22c55e', fg: '#052e16', size: 17 });
   } else if (!r.won) {
@@ -1949,7 +2018,14 @@ function stageDuel(rivalIdx, setup, omenId) {
   screen = 'duel';
 }
 function stageShot(name) {
-  if (name === 'title') { screen = 'title'; return; }
+  if (name === 'title') {
+    save.unlocked = 9; save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1, thornmother: 1 };
+    save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal', 'chain-crown', 'ward-stone'];
+    save.wins = 21; save.losses = 6; save.duels = 27; save.streak = 4; save.bestStreak = 7;
+    save.bestScore = 9120; save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    save.achievements = ACHIEVEMENTS.slice(0, 19).map((a) => a.id);
+    screen = 'title'; return;
+  }
   if (name === 'campaign') {
     save.unlocked = 9; save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1, thornmother: 1 };
     save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal', 'chain-crown', 'ward-stone'];
@@ -1973,14 +2049,19 @@ function stageShot(name) {
     save.extraCards = ['sun-eclipse'];
     save.unlocked = 8; save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1 };
     save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    save.wins = 18; save.losses = 5; save.duels = 23; save.streak = 3; save.bestStreak = 7; save.bestScore = 9120;
+    save.achievements = ACHIEVEMENTS.slice(0, 19).map((a) => a.id);
     draft = { rivalIdx: 6, picked: -1, choices: [
       { kind: 'relic', id: 'ward-stone' }, { kind: 'card', id: 'star-titan' }, { kind: 'relic', id: 'chain-crown' }] };
+    result = { won: true, stars: 3, score: 6840, rival: RIVALS[6], rivalIdx: 6, turn: 9, lifeLeft: 21, maxLife: 34,
+      stats: { played: 16, damage: 29, kills: 7, maxChain: 4, lowestLife: 14, overkill: 2 },
+      newAchievements: [], daily: false, omen: OMENS.find((o) => o.id === 'meteor-shower'), relics: save.relics.slice(), reward: true };
     screen = 'draft'; return;
   }
   if (name === 'cover') {
     stageDuel(8, (d, setSide) => {
       d.turn = 7;
-      setSide(d.player, 24, 34, 5, 7,
+      setSide(d.player, 24, 34, 4, 7,
         ['sun-banner', 'star-meteors', 'sun-paladin', 'tide-frost', 'star-unicorn', 'sun-blessing'],
         [['sun-chariot', 3, { atk: 6 }], ['thorn-kirin'], ['star-sphinx'], ['tide-captain', 4], ['thorn-bat']],
         21, 7);
@@ -1997,7 +2078,7 @@ function stageShot(name) {
         '◈ Ward Stone ready · 6 Relics active',
         '👁 Intent: Eclipse Titan next turn!'];
       d.selectedAttacker = 0;
-      setTimeout(() => { floater(430, 210, '-6', '#dc2626', 42); burst(430, 250, '#fb923c', 22, 200); floater(640, 300, 'CHAIN ×3!', '#f59e0b', 36); }, 30);
+      setTimeout(() => { floater(509, 262, '-6', '#fca5a5', 42); burst(447, 254, '#fb923c', 22, 210); floater(175, 488, 'CHAIN ×3!', '#fde047', 33); }, 80);
     }, 'meteor-shower');
     return;
   }
@@ -2037,7 +2118,15 @@ function stageShot(name) {
       : { won: false, stars: 0, score: 3980, rival: RIVALS[4], rivalIdx: 4, turn: 11, lifeLeft: 0, maxLife: 34,
           stats: { played: 17, damage: 21, kills: 5, maxChain: 3, lowestLife: 0, overkill: 0 },
           newAchievements: [], daily: false, omen: OMENS[4], relics: save.relics.slice(), reward: false };
-    if (name === 'win') save.bestScore = Math.max(save.bestScore, 7340);
+    save.wins = name === 'win' ? 22 : 21; save.losses = name === 'win' ? 6 : 7; save.duels = 28;
+    save.streak = name === 'win' ? 5 : 0; save.bestStreak = 7; save.bestScore = 9120;
+    save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    save.achievements = ACHIEVEMENTS.slice(0, 19).map((a) => a.id);
+    if (name === 'win') {
+      save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1, thornmother: 1, eclipse: 3 };
+      draft = { rivalIdx: 8, picked: -1, choices: [
+        { kind: 'relic', id: 'chain-link' }, { kind: 'card', id: 'star-sovereign' }, { kind: 'relic', id: 'star-compass' }] };
+    }
     screen = 'result';
     return;
   }
