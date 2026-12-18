@@ -785,14 +785,6 @@ function drawHero(side, t) {
   text(ctx, `♻${side.discard}`, 118, pileY + 51, 13, '#ffffff');
   if (targetable) pill(ctx, p.x + 56, p.y - 14, '🎯 CLICK!', '#dc2626', '#ffffff', 14);
 }
-function energyCrystals(side, x, y) {
-  for (let i = 0; i < 10; i++) {
-    const cx = x + i * 21;
-    if (i < side.maxEnergy) gem(ctx, cx, y, 10, i < side.energy ? '#0284c7' : '#a8a29e');
-    else { ctx.beginPath(); ctx.arc(cx, y, 4, 0, 7); ctx.fillStyle = 'rgba(120,113,108,.4)'; ctx.fill(); }
-  }
-  text(ctx, `${side.energy}/${side.maxEnergy} ◆`, x + 218, y + 1, 16, '#075985', 'left');
-}
 function drawDuel(t) {
   // table felt
   const g = ctx.createLinearGradient(0, 0, 0, H);
