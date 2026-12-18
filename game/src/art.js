@@ -293,21 +293,32 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
   frameGrad.addColorStop(0, suit.frame); frameGrad.addColorStop(0.5, suit.color); frameGrad.addColorStop(1, suit.deep);
   panel(ctx, x, y, w, h, w * 0.09, frameGrad, 'rgba(255,255,255,.85)', 2);
   panel(ctx, x + w * 0.035, y + h * 0.025, w * 0.93, h * 0.95, w * 0.07, '#fffbeb', null);
-  // name banner
-  const nameSize = clamp(w * 0.105, 9, 17);
-  panel(ctx, x + w * 0.2, y + h * 0.035, w * 0.74, h * 0.105, h * 0.045, suit.deep, 'rgba(255,255,255,.7)', 1.5);
+  // name banner (shifted right so the cost gem never hides the first letters)
+  const nameSize = clamp(w * 0.11, 9.5, 17.5);
+  panel(ctx, x + w * 0.235, y + h * 0.032, w * 0.715, h * 0.11, h * 0.045, suit.deep, 'rgba(255,255,255,.7)', 1.5);
   let ns = nameSize;
   ctx.font = `900 ${ns}px Verdana, Geneva, sans-serif`;
-  while (ctx.measureText(def.name).width > w * 0.66 && ns > 6.5) { ns -= 0.5; ctx.font = `900 ${ns}px Verdana, Geneva, sans-serif`; }
-  text(ctx, def.name, x + w * 0.57, y + h * 0.088, ns, '#ffffff');
+  while (ctx.measureText(def.name).width > w * 0.64 && ns > 6.5) { ns -= 0.5; ctx.font = `900 ${ns}px Verdana, Geneva, sans-serif`; }
+  text(ctx, def.name, x + w * 0.592, y + h * 0.088, ns, '#ffffff');
   // art
   paintArt(ctx, def, x + w * 0.07, y + h * 0.155, w * 0.86, h * 0.42, t);
   // suit + rarity line
-  text(ctx, `${suit.glyph} ${suit.name.toUpperCase()} · ${def.type === 'spell' ? 'SPELL' : 'CREATURE'}`, x + w * 0.09, y + h * 0.605, clamp(w * 0.075, 7.5, 12), suit.deep, 'left', 900);
+  text(ctx, `${suit.glyph} ${suit.name.toUpperCase()} · ${def.type === 'spell' ? 'SPELL' : 'CREATURE'}`, x + w * 0.09, y + h * 0.605, clamp(w * 0.076, 7, 12), suit.deep, 'left', 900);
   gem(ctx, x + w * 0.9, y + h * 0.605, w * 0.045, rar.color);
-  // rules text
-  const textSize = clamp(w * 0.082, 8, 13.5);
-  wrap(ctx, def.text, x + w / 2, y + h * 0.685, w * 0.84, textSize, '#44403c', textSize * 1.28, 700);
+  // rules text (shrinks to fit 2 lines so badges/pills never eat the last line)
+  let textSize = clamp(w * 0.086, 8.5, 14);
+  const maxLines = 2;
+  const lineCount = (size) => {
+    ctx.font = `800 ${size}px Verdana, Geneva, sans-serif`;
+    let lines = 1, line = '';
+    for (const word of def.text.split(' ')) {
+      const t2 = line ? line + ' ' + word : word;
+      if (ctx.measureText(t2).width > w * 0.86 && line) { lines++; line = word; } else line = t2;
+    }
+    return lines;
+  };
+  while (lineCount(textSize) > maxLines && textSize > 8) textSize -= 0.5;
+  wrap(ctx, def.text, x + w / 2, y + h * 0.682, w * 0.86, textSize, '#292524', textSize * 1.26, 800);
   // keyword pills
   if (def.kw && def.kw.length && w >= 140) {
     const pillW = (k) => { ctx.font = `900 ${clamp(w * 0.062, 7, 10.5)}px Verdana, Geneva, sans-serif`; return ctx.measureText(KEYWORDS[k].label).width + 12; };
@@ -323,7 +334,7 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
     }
   }
   // cost gem (top-left, big and readable)
-  const cr = clamp(w * 0.17, 13, 27);
+  const cr = clamp(w * 0.165, 13.5, 25);
   gem(ctx, x + cr * 0.95, y + cr * 0.95, cr, '#0284c7');
   text(ctx, String(def.cost), x + cr * 0.95, y + cr * 0.98, cr * 1.05, '#ffffff');
   // attack / health badges
@@ -358,11 +369,11 @@ export function drawCard(ctx, inst, x, y, w, h, opts = {}) {
     panel(ctx, x, y + h * 0.78, w, h * 0.22, 8, 'rgba(41,37,36,.45)', null);
     text(ctx, '💤 RESTING', x + w / 2, y + h * 0.89, clamp(w * 0.09, 8, 14), '#fef3c7');
   }
-  if (opts.dim) panel(ctx, x, y, w, h, w * 0.09, 'rgba(41,37,36,.38)', null);
+  if (opts.dim) panel(ctx, x, y, w, h, w * 0.09, 'rgba(41,37,36,.3)', null);
   if (opts.keyHint) {
-    ctx.beginPath(); ctx.arc(x + w - 13, y + 13, 11, 0, 7);
+    ctx.beginPath(); ctx.arc(x + w - 14, y + h * 0.2, 11.5, 0, 7);
     ctx.fillStyle = '#1c1917'; ctx.fill(); ctx.strokeStyle = '#fde047'; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, opts.keyHint, x + w - 13, y + 13.5, 12, '#fde047');
+    text(ctx, opts.keyHint, x + w - 14, y + h * 0.2 + 0.5, 12.5, '#fde047');
   }
   ctx.restore();
 }
