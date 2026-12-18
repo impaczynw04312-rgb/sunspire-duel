@@ -1,19 +1,25 @@
 // Sunspire Duel — a complete original duelling card game for the desktop
-// browser. Climb a ladder of six rivals (Pip the Page to The Undertow),
-// play creatures and spells from four suits (Sun / Tide / Thorn / Star)
-// with Guard, Shield, Poison, Swift and Bloom keywords, chain same-suit
-// Suit Chains for score and card draw, spend a growing energy curve, use
-// your hero power, and read the rival's face-up hand to plan around it.
-// NEW in v2: after every campaign win, draft 1 of 3 rewards — a permanent
-// Relic (eight passives: +life, bigger opening hand, cheaper/stronger
-// Spark, Guard+Shield banner, turn-start healing…) or a card added to
-// your deck for good. Every duel rolls an Omen (Solar Wind, High Tide,
-// Bramble Rain, Starfall, Ember Storm, Calm Dawn) that bends the rules
-// for both sides, and a Rival Intent telegraph reads their face-up hand
-// and board to warn you about next turn's damage and biggest play.
-// Campaign ladder with stars and unlocks, Daily Duel (date-seeded), three
-// difficulties, a 44-card codex, 22 achievements, synthesized WebAudio,
-// full keyboard + mouse play, localStorage save. Zero network requests.
+// browser. Sail the Nine Ports: nine rivals (Pip the Page to the Eclipse
+// Sovereign), each with a themed deck and a face-up hand you can read and
+// plan around. 72 invented cards across four suits (Sun / Tide / Thorn /
+// Star, 18 each) — creatures with cost / attack / health and nine keywords
+// (Guard, Shield, Poison, Swift, Bloom, Rally, Armor, Frenzy, Echo), plus
+// blasts, frost, summons, mirror wishes and discounts — all painted
+// procedurally on canvas. Play same-suit cards back-to-back to build a Suit
+// Chain for score and a bonus draw at x3; spend a growing energy curve and
+// a hero power; watch the duel log, life bars, deck/discard piles and
+// floating damage. After every campaign win, draft 1 of 3 rewards: a
+// permanent Relic passive (14 to collect) or a card added to your deck.
+// Every duel rolls one of 12 weather Omens that bends the rules for both
+// sides (with matching rain / snow / ember / leaf / star weather on the
+// table), and a Rival Intent telegraph reads their face-up hand and board
+// to warn of next turn's damage, biggest spell and best play (red LETHAL
+// alarm included). Nine-port campaign map with stars and unlocks, a
+// Deckbuilder (30-40 cards, curve + suit analytics, max 2 copies / 1
+// Legend), a 72-card collection codex with seen-card progress, season rank
+// and win-streak record panel, date-seeded Daily Duel, three difficulties,
+// 30 achievements, opening-hand mulligan, synthesized WebAudio, full
+// keyboard + mouse play and a localStorage save. Zero network requests.
 import { CARDS, CARD_BY_ID, PLAYER_DECK, RIVALS, ACHIEVEMENTS, DIFFICULTIES, SUITS, KEYWORDS, RELICS, RELIC_BY_ID, OMENS } from './cards.js';
 import { drawCard, drawCardBack, paintArt } from './art.js';
 import { audioInit, setMuted, isMuted, sfx } from './audio.js';
@@ -39,16 +45,38 @@ window.addEventListener('resize', resize); resize();
 // ---------------- save ----------------
 const SAVE_KEY = 'sunspire-duel-v1';
 let save = { unlocked: 1, stars: {}, wins: 0, losses: 0, bestScore: 0, achievements: [], difficulty: 'classic', dailyWins: [], muted: false, duels: 0,
-  relics: [], extraCards: [], drafts: 0 };
+  relics: [], extraCards: [], drafts: 0, customDeck: null, seenCards: [], streak: 0, bestStreak: 0 };
 const hasRelic = (id) => save.relics.includes(id);
-const playerDeckIds = () => [...PLAYER_DECK, ...save.extraCards.filter((id) => CARD_BY_ID[id])];
+const playerDeckIds = () => {
+  if (Array.isArray(save.customDeck)) {
+    const ids = save.customDeck.filter((id) => CARD_BY_ID[id]);
+    if (ids.length >= 30 && ids.length <= 40) return ids;
+  }
+  return [...PLAYER_DECK, ...save.extraCards.filter((id) => CARD_BY_ID[id])];
+};
+const totalStars = () => Object.values(save.stars).reduce((a, b) => a + b, 0);
+const SEASON_RANKS = [[0, 'Deckhand'], [3, 'Harbour Runner'], [7, 'Tide Captain'], [12, 'Spire Knight'], [18, 'Noon Admiral'], [24, 'Eclipse Champion']];
+function seasonRank() {
+  const st = totalStars();
+  let cur = SEASON_RANKS[0], next = null;
+  for (const r of SEASON_RANKS) { if (st >= r[0]) cur = r; else { next = r; break; } }
+  return { name: cur[1], stars: st, maxStars: RIVALS.length * 3, nextAt: next ? next[0] : null, nextName: next ? next[1] : null };
+}
+function markSeen(id) {
+  if (!id || save.seenCards.includes(id)) return;
+  save.seenCards.push(id);
+  if (save.seenCards.length >= 36) unlock('collector-36');
+}
 try { const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); if (s) save = { ...save, ...s }; } catch (e) { /* fresh save */ }
 setMuted(!!save.muted);
 function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* private mode */ } }
 const difficulty = () => DIFFICULTIES.find((d) => d.id === save.difficulty) || DIFFICULTIES[1];
 
 // ---------------- global UI state ----------------
-let screen = 'title'; // title | campaign | codex | achievements | help | duel | result | draft
+let screen = 'title'; // title | campaign | codex | deckbuilder | achievements | help | duel | result | draft
+let codexPage = 0;
+let deckSuit = 'sun';
+let deckEdit = null; // working copy while in the Deckbuilder
 let draft = null; // {choices:[{kind:'relic'|'card', id}], rivalIdx, picked}
 let buttons = [];
 let mouse = { x: -99, y: -99 };
@@ -82,7 +110,7 @@ function shuffle(arr, rng) {
 }
 function newSide(life, deckIds, rng) {
   return { life, maxLife: life, deck: shuffle(deckIds.slice(), rng), hand: [], board: [],
-    discard: 0, energy: 0, maxEnergy: 0, fatigue: 0, heroPowerUsed: false };
+    discard: 0, energy: 0, maxEnergy: 0, fatigue: 0, heroPowerUsed: false, discount: 0 };
 }
 function startDuel(rivalIdx, opts = {}) {
   const rival = RIVALS[rivalIdx];
@@ -95,7 +123,8 @@ function startDuel(rivalIdx, opts = {}) {
     id: duelSeq, rival, rivalIdx, daily: !!opts.daily, seed, rng, omen,
     player: newSide(30 + (hasRelic('dawn-charm') ? 4 : 0), playerDeckIds(), rng),
     enemy: newSide(Math.max(10, rival.life + diff.lifeDelta), rival.deck, rng),
-    bannerUsed: false, rewardClaimed: false,
+    bannerUsed: false, rewardClaimed: false, lensUsed: false, medalTurn: -1,
+    heroShield: hasRelic('ward-stone'),
     turn: 0, phase: 'mulligan', score: 0, log: [], floaters: [], particles: [],
     selectedHand: -1, selectedAttacker: -1, targetingSpell: -1, targetCursor: 0,
     chainSuit: null, chain: 0, cardsThisTurn: 0, suitCounts: {},
@@ -104,9 +133,16 @@ function startDuel(rivalIdx, opts = {}) {
     newAchievements: [], aiBusy: false, mulliganUsed: false,
   };
   if (omen.id === 'calm-dawn') { duel.player.maxEnergy = 1; duel.enemy.maxEnergy = 1; }
-  const opening = 5 + (hasRelic('tide-pearl') ? 1 : 0);
-  for (let i = 0; i < opening; i++) drawCardTo(duel.player, true); // you open with 5 (+1 Tide Pearl), rival with 4
-  for (let i = 0; i < 4; i++) drawCardTo(duel.enemy, true);
+  if (hasRelic('anchor-charm')) duel.player.maxEnergy += 1;
+  const opening = 5 + (hasRelic('tide-pearl') ? 1 : 0) + (omen.id === 'spring-tide' ? 1 : 0);
+  for (let i = 0; i < opening; i++) drawCardTo(duel.player, true); // you open with 5 (+1 Tide Pearl / Spring Tide), rival with 4 (+1)
+  for (let i = 0; i < 4 + (omen.id === 'spring-tide' ? 1 : 0); i++) drawCardTo(duel.enemy, true);
+  if (hasRelic('seed-pouch')) {
+    const sprout = makeInst('thorn-sprout'); sprout.sick = false;
+    duel.player.board.push(sprout);
+    log('❀ Seed Pouch: a Brave Sprout starts on your board!');
+  }
+  if (duel.heroShield) log('◈ Ward Stone: the first damage to your hero is ignored.');
   log(`⚔ Duel vs ${rival.name} — ${rival.title}`);
   log(`${omen.icon} Omen: ${omen.name} — ${omen.desc}`);
   if (save.relics.length) log(`Relics: ${save.relics.map((id) => RELIC_BY_ID[id]?.icon || '?').join(' ')} (${save.relics.length} active)`);
@@ -138,6 +174,7 @@ function drawCardTo(side, silent = false) {
   const id = side.deck.pop();
   if (side.hand.length >= 8) { side.discard++; log(`🔥 Hand full — ${CARD_BY_ID[id].name} burned!`); return null; }
   side.hand.push(makeInst(id));
+  markSeen(id);
   if (!silent && side === duel.player) sfx.draw();
   return id;
 }
@@ -191,16 +228,26 @@ function endPlayerTurn() {
 }
 
 // ---- playing cards ----
+function effCost(side, inst) {
+  let c = inst.def.cost - (side.discount || 0);
+  if (side === duel.player && inst.def.type === 'spell' && hasRelic('star-lens') && !duel.lensUsed) c -= 1;
+  return Math.max(0, c);
+}
 function canPlay(side, inst) {
-  if (side.energy < inst.def.cost) return 'Not enough energy';
+  if (side.energy < effCost(side, inst)) return 'Not enough energy';
   if (inst.def.type === 'creature' && side.board.length >= 5) return 'Board is full (5)';
   return null;
 }
+const isPlayerSpellDiscount = (side, def) =>
+  side === duel.player && def.type === 'spell' && hasRelic('star-lens') && !duel.lensUsed;
 function playCard(side, handIdx, target) {
   const inst = side.hand[handIdx];
   if (!inst || canPlay(side, inst)) return false;
   const def = inst.def;
-  side.energy -= def.cost;
+  const paid = effCost(side, inst);
+  if (side.discount) { log(`✧ Discount: ${def.name} costs ${paid}◆ instead of ${def.cost}◆.`); side.discount = 0; }
+  if (isPlayerSpellDiscount(side, def)) { duel.lensUsed = true; log(`✧ Star Lens: ${def.name} costs 1◆ less.`); }
+  side.energy -= paid;
   side.hand.splice(handIdx, 1);
   const isPlayer = side === duel.player;
   log(`${isPlayer ? '🃏 You play' : '🃏 ' + duel.rival.name + ' plays'} ${def.name} (${def.cost}◆ ${SUITS[def.suit].glyph})`);
@@ -217,7 +264,9 @@ function playCard(side, handIdx, target) {
       banner(`SUIT CHAIN ×${duel.chain}!`, SUITS[def.suit].color, 1.2);
       burst(512, 300, SUITS[def.suit].color, 30, 240);
       if (duel.chain === 3) { log('⛓ Chain ×3 — draw a bonus card!'); drawCardTo(side); unlock('suit-chain'); }
+      if (duel.chain === 4 && hasRelic('chain-crown')) { log('♛ Chain Crown: chain ×4 draws too!'); drawCardTo(side); }
       if (duel.chain >= 4) unlock('chain-4');
+      if (duel.chain >= 5) unlock('chain-5');
     }
     if (duel.cardsThisTurn === 3) unlock('combo-3');
     if (duel.cardsThisTurn === 5) unlock('combo-5');
@@ -230,7 +279,14 @@ function playCard(side, handIdx, target) {
     // Omen + Relic arrival bonuses (real stat changes, logged)
     if (duel.omen.id === 'solar-wind' && def.kw.includes('swift')) { inst.atk += 1; log(`☀ Solar Wind: ${def.name} arrives at ${inst.atk}⚔.`); }
     if (duel.omen.id === 'bramble-rain' && def.suit === 'thorn') { inst.atk += 1; inst.hp += 1; inst.maxHp += 1; log(`❧ Bramble Rain: ${def.name} grows +1/+1.`); }
+    if (duel.omen.id === 'monsoon' && def.suit === 'tide') { inst.atk += 1; inst.hp += 1; inst.maxHp += 1; log(`🌧 Monsoon: ${def.name} grows +1/+1.`); }
+    if (duel.omen.id === 'golden-hour' && def.suit === 'sun') { inst.atk += 1; log(`🌇 Golden Hour: ${def.name} arrives at ${inst.atk}⚔.`); }
+    if (duel.omen.id === 'meteor-shower' && def.suit === 'star' && !inst.shield) { inst.shield = true; log(`☄ Meteor Shower: ${def.name} arrives with Shield.`); }
     if (isPlayer && hasRelic('thorn-crown')) { inst.hp += 1; inst.maxHp += 1; log(`❧ Thorn Crown: ${def.name} +1 ♥.`); }
+    if (isPlayer && hasRelic('sun-medal') && duel.medalTurn !== duel.turn) {
+      duel.medalTurn = duel.turn; inst.atk += 1; inst.hp += 1; inst.maxHp += 1;
+      log(`◎ Sun Medal: ${def.name} gains +1/+1 (first creature this turn).`);
+    }
     if (isPlayer && hasRelic('guard-banner') && !duel.bannerUsed) {
       duel.bannerUsed = true;
       if (!inst.def.kw.includes('guard')) inst.bonusGuard = true;
@@ -238,6 +294,11 @@ function playCard(side, handIdx, target) {
       log(`▦ Guard Banner: ${def.name} gains Guard + Shield!`);
     }
     side.board.push(inst);
+    if (def.kw.includes('rally')) {
+      const others = side.board.filter((m) => m !== inst);
+      for (const m of others) m.atk += 1;
+      if (others.length) log(`⚑ Rally! ${def.name} rallies ${others.length} creature(s): +1⚔ each.`);
+    }
     if (isPlayer) {
       sfx.summon();
       if (side.board.length >= 5) unlock('full-board');
@@ -256,10 +317,79 @@ function applyFx(side, def, target, sourceInst) {
   const foe = other(side), isPlayer = side === duel.player;
   const fx = def.fx; if (!fx) return;
   const spellBonus = duel.omen.id === 'starfall' ? 1 : 0; // Starfall omen
-  if (fx.kind === 'dmg' && target) {
+  if ((fx.kind === 'dmg' || fx.kind === 'frost') && target) {
     if (spellBonus) log(`★ Starfall: ${def.name} deals +1 damage!`);
     dealDamage(side, target, fx.amt + spellBonus, def.name);
     if (fx.amt + spellBonus >= 5) sfx.blast(); else sfx.hit();
+    if (fx.kind === 'frost' && target.kind === 'minion' && target.side.board.includes(target.inst)) {
+      target.inst.frozen = 2;
+      log(`❄ ${target.inst.def.name} is frozen solid!`);
+      sfx.shield();
+    }
+  } else if (fx.kind === 'buffOne') {
+    const m = target && target.kind === 'minion' ? target.inst
+      : side.board.slice().sort((a, b) => b.atk - a.atk)[0];
+    if (m) {
+      m.atk += fx.amt; m.hp += fx.amt; m.maxHp += fx.amt;
+      if (fx.shield) m.shield = true;
+      log(`✦ ${def.name}: ${m.def.name} gains +${fx.amt}/+${fx.amt}${fx.shield ? ' and Shield' : ''} (now ${m.atk}⚔/${m.hp}♥)!`);
+      sfx.heal();
+      const p = minionPos(side, m); if (p) { floater(p.x, p.y - 60, `+${fx.amt}/+${fx.amt}`, '#f59e0b', 26); burst(p.x, p.y, '#fde047', 16, 140); }
+    } else log(`✦ ${def.name} fizzles — no friendly creature.`);
+  } else if (fx.kind === 'summon') {
+    let made = 0;
+    for (let i = 0; i < fx.amt && side.board.length < 5; i++) {
+      const tok = makeInst(fx.id);
+      tok.sick = !tok.def.kw.includes('swift');
+      if (duel.omen.id === 'bramble-rain' && tok.def.suit === 'thorn') { tok.atk += 1; tok.hp += 1; tok.maxHp += 1; }
+      if (duel.omen.id === 'monsoon' && tok.def.suit === 'tide') { tok.atk += 1; tok.hp += 1; tok.maxHp += 1; }
+      if (isPlayer && hasRelic('thorn-crown')) { tok.hp += 1; tok.maxHp += 1; }
+      side.board.push(tok); made++;
+      markSeen(fx.id);
+    }
+    log(`⚑ ${def.name} summons ${made}× ${CARD_BY_ID[fx.id].name}!`);
+    if (isPlayer && made >= 2) unlock('summon-2');
+    if (isPlayer && side.board.length >= 5) unlock('full-board');
+    sfx.summon();
+  } else if (fx.kind === 'dmgRandom') {
+    sfx.blast(); duel.shake = Math.max(duel.shake, 0.35);
+    for (let i = 0; i < fx.hits; i++) {
+      if (duel.phase === 'over') break;
+      const pool = [...foe.board.map((m) => ({ kind: 'minion', side: foe, inst: m })), { kind: 'hero', side: foe }];
+      const tg = pool[(duel.rng() * pool.length) | 0];
+      log(`☄ Meteor ${i + 1}/${fx.hits} falls on ${tg.kind === 'hero' ? sideName(foe) : tg.inst.def.name}!`);
+      dealDamage(side, tg, fx.amt + spellBonus, def.name);
+    }
+  } else if (fx.kind === 'echoHand') {
+    if (foe.hand.length && side.hand.length < 8) {
+      const copy = foe.hand[(duel.rng() * foe.hand.length) | 0].def;
+      side.hand.push(makeInst(copy.id));
+      markSeen(copy.id);
+      log(`🪞 Mirror Wish: ${sideName(side)} cop${isPlayer ? 'y' : 'ies'} ${copy.name} from the face-up hand!`);
+    } else { drawCardTo(side); log(`🪞 Mirror Wish: nothing to copy — draw a card instead.`); }
+    sfx.draw();
+  } else if (fx.kind === 'discount') {
+    side.discount = (side.discount || 0) + fx.amt;
+    for (let i = 0; i < (fx.draw || 0); i++) drawCardTo(side);
+    log(`✧ ${def.name}: draw ${fx.draw || 0}, next card costs ${fx.amt}◆ less.`);
+    sfx.draw();
+  } else if (fx.kind === 'atkAll' || fx.kind === 'shieldAll') {
+    for (const m of side.board) {
+      if (fx.kind === 'atkAll') m.atk += fx.amt;
+      else { m.shield = true; m.hp += fx.amt; m.maxHp += fx.amt; }
+    }
+    log(fx.kind === 'atkAll'
+      ? `⚑ ${def.name}: your creatures gain +${fx.amt}⚔!`
+      : `🛡 ${def.name}: your creatures gain Shield and +${fx.amt}♥!`);
+    sfx.heal();
+    for (const m of side.board) { const p = minionPos(side, m); if (p) burst(p.x, p.y, fx.kind === 'atkAll' ? '#fde047' : '#7dd3fc', 12, 120); }
+  } else if (fx.kind === 'healDraw') {
+    const healed = Math.min(fx.amt, side.maxLife - side.life);
+    side.life += healed;
+    for (let i = 0; i < (fx.draw || 0); i++) drawCardTo(side);
+    log(`💚 ${def.name}: ${sideName(side)} heal${isPlayer ? '' : 's'} ${healed} and draw${isPlayer ? '' : 's'} ${fx.draw || 0}.`);
+    sfx.heal();
+    const p = heroPos(side); floater(p.x, p.y - 40, `+${healed} ♥`, '#16a34a', 32);
   } else if (fx.kind === 'dmgAll' || fx.kind === 'nova') {
     log(`☀ ${def.name} scorches all enemy creatures for ${fx.amt + spellBonus}!${spellBonus ? ' (★ Starfall +1)' : ''}`);
     sfx.blast(); duel.shake = Math.max(duel.shake, 0.35);
@@ -299,6 +429,13 @@ function applyFx(side, def, target, sourceInst) {
 function dealDamage(fromSide, target, amt, sourceName) {
   if (amt <= 0) return;
   if (target.kind === 'hero') {
+    if (target.side === duel.player && duel.heroShield) {
+      duel.heroShield = false;
+      log(`◈ Ward Stone absorbs ${sourceName} — no damage!`);
+      sfx.shield();
+      const p = heroPos(target.side); floater(p.x, p.y - 46, 'WARD!', '#57534e', 30); burst(p.x, p.y, '#d6d3d1', 18, 160);
+      return;
+    }
     target.side.life -= amt;
     duel.heroFlash[target.side === duel.player ? 'player' : 'enemy'] = now();
     duel.shake = Math.max(duel.shake, 0.3);
@@ -319,7 +456,14 @@ function dealDamage(fromSide, target, amt, sourceName) {
       if (fromSide === duel.player) unlock('shield-pop');
       return;
     }
+    if (duel.omen.id === 'frost-moon' && m.frozen > 0) { amt += 1; log(`🌙 Frost Moon: frozen ${m.def.name} takes +1 damage!`); }
+    if (m.def.kw.includes('armor') && amt > 1) { amt -= 1; log(`🛡 Armor: ${m.def.name} shrugs off 1 damage.`); }
     m.hp -= amt;
+    if (m.hp > 0 && m.def.kw.includes('frenzy') && !m.frenzied) {
+      m.frenzied = true; m.atk += 2;
+      log(`✸ Frenzy! ${m.def.name} surges to ${m.atk}⚔.`);
+      if (target.side === duel.player) unlock('frenzy');
+    }
     const p = minionPos(target.side, m);
     if (p) { floater(p.x, p.y - 66, `-${amt}`, '#dc2626', 34); burst(p.x, p.y, '#fb923c', 16, 170); }
     log(`💥 ${sourceName} deals ${amt} to ${m.def.name} (${Math.max(0, m.hp)}/${m.maxHp} left).`);
@@ -334,6 +478,11 @@ function killMinion(side, m, fromSide) {
   side.board.splice(i, 1); side.discard++;
   log(`☠ ${m.def.name} is destroyed!`);
   sfx.die();
+  if (m.def.kw.includes('echo') && duel.phase !== 'over') {
+    log(`✉ Echo: ${sideName(side)} draw${side === duel.player ? '' : 's'} a card from ${m.def.name}.`);
+    if (side === duel.player) unlock('echo-draw');
+    drawCardTo(side);
+  }
   if (fromSide === duel.player && side === duel.enemy) { duel.stats.kills++; addScore(150, `destroyed ${m.def.name}`); }
 }
 const isGuard = (m) => m.def.kw.includes('guard') || !!m.bonusGuard;
@@ -356,7 +505,9 @@ function attack(side, attacker, target) {
   const dealtBefore = target.kind === 'minion' ? target.inst.hp : foe.life;
   dealDamage(side, target, attacker.atk, attacker.def.name);
   if (attacker.def.kw.includes('bloom') && attacker.atk > 0) {
-    const healed = Math.min(attacker.atk, side.maxLife - side.life);
+    const bloomAmt = attacker.atk * (duel.omen.id === 'harvest-moon' ? 2 : 1);
+    if (duel.omen.id === 'harvest-moon') log(`🌕 Harvest Moon: Bloom heals double!`);
+    const healed = Math.min(bloomAmt, side.maxLife - side.life);
     if (healed > 0) { side.life += healed; log(`🌸 Bloom: ${sideName(side)} heal${side === duel.player ? '' : 's'} ${healed}.`); sfx.heal(); }
   }
   if (target.kind === 'minion') {
@@ -412,6 +563,8 @@ function finishDuel(won) {
       if (!save.dailyWins.includes(today)) save.dailyWins.push(today);
     }
     save.wins++;
+    save.streak++; save.bestStreak = Math.max(save.bestStreak, save.streak);
+    if (save.difficulty === 'expert') unlock('expert-win');
     save.stars[duel.rival.id] = Math.max(save.stars[duel.rival.id] || 0, stars);
     save.unlocked = Math.max(save.unlocked, Math.min(RIVALS.length, duel.rivalIdx + 2));
     const beaten = RIVALS.filter((r) => save.stars[r.id]).length;
@@ -420,6 +573,7 @@ function finishDuel(won) {
     sfx.win();
   } else {
     save.losses++;
+    save.streak = 0;
     sfx.lose();
   }
   save.duels++;
@@ -450,11 +604,14 @@ function aiTurn() {
       playable.sort((a, b) => (b.inst.def.cost + (b.inst.def.type === 'creature' ? 0.5 : 0)) - (a.inst.def.cost + (a.inst.def.type === 'creature' ? 0.5 : 0)));
       const pick = playable[0];
       let target = null;
-      if (pick.inst.def.fx && pick.inst.def.fx.kind === 'dmg') {
+      if (pick.inst.def.fx && (pick.inst.def.fx.kind === 'dmg' || pick.inst.def.fx.kind === 'frost')) {
         target = aiSpellTarget(pick.inst.def.fx.amt);
         if (!target) { /* hold the spell */ }
       }
-      if (!(pick.inst.def.fx && pick.inst.def.fx.kind === 'dmg' && !target)) {
+      if (pick.inst.def.fx && pick.inst.def.fx.kind === 'buffOne' && !e.board.length) {
+        step(attackPhase, 500); return; // hold the blessing until a creature exists
+      }
+      if (!((pick.inst.def.fx && (pick.inst.def.fx.kind === 'dmg' || pick.inst.def.fx.kind === 'frost')) && !target)) {
         playCard(e, pick.i, target);
         step(playPhase, 720);
         return;
@@ -514,7 +671,7 @@ function rivalIntent() {
   const nextEnergy = Math.min(10, e.maxEnergy + 1);
   const affordable = e.hand.filter((c) => c.def.cost <= nextEnergy)
     .sort((a, b) => b.def.cost - a.def.cost)[0];
-  const spell = e.hand.filter((c) => c.def.fx && c.def.fx.kind === 'dmg')
+  const spell = e.hand.filter((c) => c.def.fx && (c.def.fx.kind === 'dmg' || c.def.fx.kind === 'frost'))
     .sort((a, b) => b.def.fx.amt - a.def.fx.amt)[0];
   const spellDmg = spell ? spell.def.fx.amt + (duel.omen.id === 'starfall' ? 1 : 0) : 0;
   const faceThreat = boardAtk + spellDmg + (!e.heroPowerUsed && nextEnergy >= 2 ? sparkDmg(e) : 0);
@@ -545,6 +702,7 @@ function pickDraft(i) {
     save.relics.push(c.id);
     unlock('relic-1');
     if (save.relics.length >= 3) unlock('relic-3');
+    if (save.relics.length >= 6) unlock('relic-6');
     toast(`${RELIC_BY_ID[c.id].icon} ${RELIC_BY_ID[c.id].name}`, RELIC_BY_ID[c.id].desc);
   } else {
     save.extraCards.push(c.id);
@@ -570,11 +728,11 @@ function handLayout(side) {
     const x0 = 158 + (MAIN_W - 168 - total) / 2;
     for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 492, w, h });
   } else {
-    const w = 82, h = 112;
+    const w = 82, h = 104;
     const spacing = n <= 1 ? 0 : Math.min(w * 1.04, (MAIN_W - 300 - w) / (n - 1));
     const total = w + spacing * (n - 1);
     const x0 = 168 + (MAIN_W - 190 - total) / 2;
-    for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 50, w, h });
+    for (let i = 0; i < n; i++) out.push({ x: x0 + i * spacing, y: 62, w, h });
   }
   return out;
 }
@@ -678,7 +836,7 @@ function logo(cx, cy, size, t) {
 function drawTitle(t) {
   skyBackground(t);
   // fanned hero cards behind the logo
-  const fan = ['sun-queen', 'tide-leviathan', 'thorn-elder', 'star-sovereign', 'sun-dragon'];
+  const fan = ['sun-queen', 'tide-leviathan', 'star-titan', 'thorn-elder', 'star-sovereign'];
   fan.forEach((id, i) => {
     ctx.save();
     ctx.translate(640 + (i - 2) * 205, 416 + Math.abs(i - 2) * 24 + Math.sin(t * 1.6 + i) * 5);
@@ -688,20 +846,21 @@ function drawTitle(t) {
   });
   logo(640, 168, 74, t);
   panel(ctx, 330, 262, 620, 40, 20, 'rgba(255,251,235,.92)', '#f59e0b', 2);
-  text(ctx, '44 cards · 6 rivals · Suit Chains · Relic drafts · Omens · Intent', 640, 283, 17.5, '#7c2d12');
+  text(ctx, `${CARDS.length} cards · ${RIVALS.length} rival ports · Deckbuilder · ${RELICS.length} Relics · ${OMENS.length} weather Omens`, 640, 283, 17.5, '#7c2d12');
   const beaten = RIVALS.filter((r) => save.stars[r.id]).length;
   button(490, 540, 300, 58, beaten ? '▶  CONTINUE THE LADDER' : '▶  START THE LADDER', () => { screen = 'campaign'; }, { size: 21 });
-  button(330, 614, 196, 46, '🗺 CAMPAIGN', () => { screen = 'campaign'; }, { color: '#38bdf8', fg: '#082f49', size: 17 });
-  button(542, 614, 196, 46, '🂡 CARD CODEX', () => { screen = 'codex'; }, { color: '#4ade80', fg: '#052e16', size: 17 });
-  button(754, 614, 196, 46, '❓ HOW TO PLAY', () => { helpReturn = 'title'; screen = 'help'; }, { color: '#c084fc', fg: '#3b0764', size: 17 });
+  button(224, 614, 196, 46, '🗺 CAMPAIGN', () => { screen = 'campaign'; }, { color: '#38bdf8', fg: '#082f49', size: 17 });
+  button(436, 614, 196, 46, '⚓ DECKBUILDER', () => openDeckbuilder(), { color: '#fbbf24', fg: '#451a03', size: 17 });
+  button(648, 614, 196, 46, '🂡 CARD CODEX', () => { screen = 'codex'; }, { color: '#4ade80', fg: '#052e16', size: 17 });
+  button(860, 614, 196, 46, '❓ HOW TO PLAY', () => { helpReturn = 'title'; screen = 'help'; }, { color: '#c084fc', fg: '#3b0764', size: 17 });
   // stats strip
-  const totalStars = Object.values(save.stars).reduce((a, b) => a + b, 0);
-  pill(ctx, 28, 24, `♛ Rivals beaten ${beaten}/6`, 'rgba(255,251,235,.94)', '#92400e', 15);
-  pill(ctx, 28, 62, `★ Stars ${totalStars}/18`, 'rgba(255,251,235,.94)', '#92400e', 15);
+  const rank = seasonRank();
+  pill(ctx, 28, 24, `♛ Ports beaten ${beaten}/${RIVALS.length} · ${rank.name}`, 'rgba(255,251,235,.94)', '#92400e', 15);
+  pill(ctx, 28, 62, `★ Stars ${rank.stars}/${rank.maxStars}`, 'rgba(255,251,235,.94)', '#92400e', 15);
   pill(ctx, 28, 100, `🏆 Achievements ${save.achievements.length}/${ACHIEVEMENTS.length}`, 'rgba(255,251,235,.94)', '#92400e', 15);
   pill(ctx, 28, 138, `✦ Best score ${save.bestScore.toLocaleString()}`, 'rgba(255,251,235,.94)', '#92400e', 15);
-  pill(ctx, 28, 176, `⚔ Wins ${save.wins} · Losses ${save.losses}`, 'rgba(255,251,235,.94)', '#92400e', 15);
-  pill(ctx, 28, 214, `✦ Relics ${save.relics.length}/8 · Deck ${playerDeckIds().length} cards`, 'rgba(255,251,235,.94)', '#92400e', 15);
+  pill(ctx, 28, 176, `⚔ Wins ${save.wins} · Losses ${save.losses} · Streak ${save.streak}`, 'rgba(255,251,235,.94)', '#92400e', 15);
+  pill(ctx, 28, 214, `✦ Relics ${save.relics.length}/${RELICS.length} · Deck ${playerDeckIds().length} · Seen ${save.seenCards.length}/${CARDS.length}`, 'rgba(255,251,235,.94)', '#92400e', 15);
   button(1112, 24, 140, 40, save.muted ? '🔇 MUTED (M)' : '🔊 SOUND (M)', toggleMute, { color: '#fffbeb', fg: '#92400e', size: 14 });
   text(ctx, 'Keyboard + mouse · no network · your save lives in this browser', 640, 700, 13.5, 'rgba(69,26,3,.75)', 'center', 700);
 }
@@ -717,110 +876,302 @@ function dailyRivalIdx() {
 }
 function drawCampaign(t) {
   skyBackground(t);
-  textShadow(ctx, 'THE SUNSPIRE LADDER', 640, 52, 42, '#7c2d12');
-  text(ctx, 'Beat a rival to unlock the next — then draft a Relic or a card for your deck!', 640, 88, 16.5, '#57534e', 'center', 700);
-  if (save.relics.length) {
-    let px = 640 - (save.relics.length * 126) / 2;
-    for (const id of save.relics) { const r = RELIC_BY_ID[id]; if (r) px += pill(ctx, px, 104, `${r.icon} ${r.name}`, r.color, '#ffffff', 12.5) + 8; }
-  }
-  // winding path
-  ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 7; ctx.setLineDash([2, 16]); ctx.lineCap = 'round';
+  const rank = seasonRank();
+  textShadow(ctx, 'THE NINE PORTS OF SUNSPIRE', 452, 44, 38, '#7c2d12');
+  text(ctx, 'Beat a rival port to unlock the next — then draft a Relic or a card for your deck!', 452, 74, 15.5, '#57534e', 'center', 700);
+  // serpentine route through 9 ports (3 x 3)
+  const pos = RIVALS.map((r, i) => {
+    const row = (i / 3) | 0;
+    let col = i % 3; if (row % 2) col = 2 - col;
+    return { x: 160 + col * 292, y: 176 + row * 168 };
+  });
+  ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 7; ctx.setLineDash([2, 15]); ctx.lineCap = 'round';
   ctx.beginPath();
-  RIVALS.forEach((r, i) => { const x = 140 + i * 200, y = 330 + (i % 2 ? -58 : 58); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  pos.forEach((pt, i) => { i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y); });
   ctx.stroke(); ctx.setLineDash([]);
+  // little ship sailing the route to the furthest unlocked port
+  const shipIdx = clamp(save.unlocked - 1, 0, RIVALS.length - 1);
+  const sp = pos[shipIdx];
+  ctx.save(); ctx.translate(sp.x + (sp.x > 600 ? -150 : 118), sp.y - 66 + Math.sin(t * 2) * 3); ctx.rotate(Math.sin(t * 1.6) * 0.05);
+  ctx.beginPath(); ctx.moveTo(-26, 10); ctx.lineTo(26, 10); ctx.lineTo(16, 24); ctx.lineTo(-16, 24); ctx.closePath();
+  ctx.fillStyle = '#92400e'; ctx.fill();
+  ctx.fillRect(-2, -34, 4, 44); ctx.fillStyle = '#78350f'; ctx.fillRect(-2, -34, 4, 44);
+  ctx.beginPath(); ctx.moveTo(3, -34); ctx.lineTo(3, 6); ctx.lineTo(30, 6); ctx.closePath(); ctx.fillStyle = '#fffbeb'; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-3, -28); ctx.lineTo(-3, 6); ctx.lineTo(-24, 6); ctx.closePath(); ctx.fillStyle = '#fde68a'; ctx.fill();
+  star(ctx, 14, -14, 7, '#f59e0b');
+  ctx.restore();
   RIVALS.forEach((r, i) => {
-    const x = 140 + i * 200, y = 330 + (i % 2 ? -58 : 58);
+    const { x, y } = pos[i];
     const locked = i + 1 > save.unlocked;
     const stars = save.stars[r.id] || 0;
-    const hover = mouse.x >= x - 88 && mouse.x <= x + 88 && mouse.y >= y - 118 && mouse.y <= y + 128;
+    const hover = mouse.x >= x - 132 && mouse.x <= x + 132 && mouse.y >= y - 76 && mouse.y <= y + 76;
     ctx.save();
     if (hover && !locked) { ctx.shadowColor = '#fde047'; ctx.shadowBlur = 24; }
-    panel(ctx, x - 88, y - 118, 176, 246, 18, locked ? 'rgba(231,229,228,.94)' : '#fffbeb', SUITS[r.suit].color, 3.5);
+    panel(ctx, x - 132, y - 76, 264, 152, 18, locked ? 'rgba(231,229,228,.94)' : '#fffbeb', SUITS[r.suit].color, 3.5);
     ctx.restore();
-    // portrait
-    ctx.save(); rr(ctx, x - 74, y - 104, 148, 104, 12); ctx.clip();
-    paintArt(ctx, { suit: r.suit, hue: r.hue, art: r.art }, x - 74, y - 104, 148, 104, t);
+    ctx.save(); rr(ctx, x - 120, y - 64, 92, 104, 12); ctx.clip();
+    paintArt(ctx, { suit: r.suit, hue: r.hue, art: r.art }, x - 120, y - 64, 92, 104, t);
     ctx.restore();
-    if (locked) { text(ctx, '🔒', x, y - 52, 44, '#57534e'); }
-    text(ctx, `${i + 1}. ${r.name}`, x, y + 16, 16.5, locked ? '#78716c' : '#292524');
-    wrap(ctx, r.title, x, y + 38, 162, 12, '#78716c', 15, 700);
-    heart(ctx, x - 42, y + 72, 13, '#e11d48');
-    text(ctx, String(r.life + difficulty().lifeDelta), x - 14, y + 72, 18, '#9f1239', 'left');
-    text(ctx, `${SUITS[r.suit].glyph} ${SUITS[r.suit].name}`, x + 52, y + 72, 14, SUITS[r.suit].deep);
-    for (let s = 0; s < 3; s++) star(ctx, x - 30 + s * 30, y + 102, 13, s < stars ? '#f59e0b' : '#d6d3d1');
-    buttons.push({ x: x - 88, y: y - 118, w: 176, h: 246, label: 'Duel ' + r.name, disabled: locked,
+    if (locked) text(ctx, '🔒', x - 74, y - 12, 38, '#57534e');
+    // port number badge
+    ctx.beginPath(); ctx.arc(x - 120, y - 64, 17, 0, 7);
+    ctx.fillStyle = locked ? '#a8a29e' : SUITS[r.suit].color; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+    text(ctx, String(i + 1), x - 120, y - 63, 17, '#ffffff');
+    text(ctx, r.name, x + 48, y - 48, r.name.length > 18 ? 13.5 : r.name.length > 14 ? 15.5 : 17.5, locked ? '#78716c' : '#292524');
+    wrap(ctx, r.title, x + 48, y - 24, 158, 12, '#78716c', 15, 700);
+    heart(ctx, x + 2, y + 22, 12, '#e11d48');
+    text(ctx, String(r.life + difficulty().lifeDelta), x + 26, y + 22, 17, '#9f1239', 'left');
+    text(ctx, `${SUITS[r.suit].glyph} ${SUITS[r.suit].name}`, x + 86, y + 22, 14, SUITS[r.suit].deep);
+    for (let sIdx = 0; sIdx < 3; sIdx++) star(ctx, x + 18 + sIdx * 30, y + 50, 12, sIdx < stars ? '#f59e0b' : '#d6d3d1');
+    text(ctx, locked ? 'locked' : hover ? '⚔ DUEL!' : 'duel →', x + 102, y + 50, 12.5, hover && !locked ? '#b45309' : '#a8a29e');
+    buttons.push({ x: x - 132, y: y - 76, w: 264, h: 152, label: 'Duel ' + r.name, disabled: locked,
       action: () => startDuel(i) });
-    if (!locked) text(ctx, hover ? '⚔ DUEL!' : 'click to duel', x, y + 142, 13.5, hover ? '#b45309' : '#a8a29e');
   });
-  // difficulty + daily + nav
-  text(ctx, 'DIFFICULTY', 250, 566, 14, '#7c2d12');
+  // difficulty strip under the map
+  text(ctx, 'DIFFICULTY', 92, 628, 13.5, '#7c2d12');
   DIFFICULTIES.forEach((d, i) => {
-    button(130 + i * 168, 584, 156, 44, (save.difficulty === d.id ? '● ' : '') + d.name.toUpperCase(),
+    button(160 + i * 164, 606, 152, 42, (save.difficulty === d.id ? '● ' : '') + d.name.toUpperCase(),
       () => { save.difficulty = d.id; persist(); sfx.click(); },
-      { color: save.difficulty === d.id ? '#f59e0b' : '#fffbeb', fg: '#7c2d12', size: 16 });
+      { color: save.difficulty === d.id ? '#f59e0b' : '#fffbeb', fg: '#7c2d12', size: 15.5 });
   });
-  text(ctx, difficulty().desc, 382, 648, 13.5, '#57534e', 'center', 700);
+  text(ctx, difficulty().desc, 404, 668, 13, '#57534e', 'center', 700);
+  button(28, 24, 130, 40, '← TITLE', () => { screen = 'title'; }, { color: '#fffbeb', fg: '#92400e', size: 14.5 });
+  // ---- season record panel (right) ----
+  const px = 884, pw = 372;
+  panel(ctx, px, 24, pw, 672, 22, 'rgba(255,251,235,.96)', '#f59e0b', 3);
+  textShadow(ctx, '⚓ SEASON RECORD', px + pw / 2, 58, 26, '#7c2d12');
+  text(ctx, rank.name.toUpperCase(), px + pw / 2, 92, 21, '#b45309');
+  // star progress to next rank
+  panel(ctx, px + 36, 108, pw - 72, 20, 10, '#e7e5e4', null);
+  panel(ctx, px + 36, 108, Math.max(14, (pw - 72) * rank.stars / rank.maxStars), 20, 10, '#f59e0b', null);
+  text(ctx, `★ ${rank.stars}/${rank.maxStars} stars${rank.nextAt ? ` · ${rank.nextAt - rank.stars} to ${rank.nextName}` : ' · top rank!'}`, px + pw / 2, 146, 13.5, '#78716c', 'center', 700);
+  const rows = [
+    ['⚔ Record', `${save.wins}W – ${save.losses}L (${save.duels} duels)`],
+    ['🔥 Win streak', `${save.streak} now · best ${save.bestStreak}`],
+    ['✦ Best score', save.bestScore.toLocaleString()],
+    ['♛ Ports beaten', `${RIVALS.filter((r) => save.stars[r.id]).length}/${RIVALS.length}`],
+    ['🏆 Achievements', `${save.achievements.length}/${ACHIEVEMENTS.length}`],
+    ['🂡 Deck', `${playerDeckIds().length} cards${save.customDeck ? ' (custom)' : ''}`],
+  ];
+  rows.forEach(([k, v], i) => {
+    const y = 178 + i * 34;
+    text(ctx, k, px + 36, y, 15, '#92400e', 'left');
+    text(ctx, v, px + pw - 36, y, 15, '#292524', 'right', 700);
+  });
+  // collection progress
+  text(ctx, `🗺 COLLECTION — seen ${save.seenCards.length}/${CARDS.length} cards`, px + pw / 2, 398, 14.5, '#166534');
+  panel(ctx, px + 36, 412, pw - 72, 18, 9, '#e7e5e4', null);
+  panel(ctx, px + 36, 412, Math.max(12, (pw - 72) * save.seenCards.length / CARDS.length), 18, 9, '#22c55e', null);
+  // relics owned
+  text(ctx, `✦ RELICS ${save.relics.length}/${RELICS.length}`, px + pw / 2, 460, 14.5, '#92400e');
+  if (save.relics.length) {
+    save.relics.slice(0, 14).forEach((id, i) => {
+      const r = RELIC_BY_ID[id]; if (!r) return;
+      const cx = px + 52 + (i % 7) * 46, cy = 492 + ((i / 7) | 0) * 44;
+      ctx.beginPath(); ctx.arc(cx, cy, 18, 0, 7);
+      ctx.fillStyle = r.color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+      text(ctx, r.icon, cx, cy + 0.5, 18, '#ffffff');
+    });
+  } else {
+    text(ctx, 'Win a port duel → draft your first Relic!', px + pw / 2, 492, 13.5, '#a8a29e', 'center', 700);
+  }
   const di = dailyRivalIdx();
   const today = new Date().toISOString().slice(0, 10);
   const dailyDone = save.dailyWins.includes(today);
-  button(730, 584, 300, 52, `☼ DAILY DUEL — ${RIVALS[di].name}${dailyDone ? ' ✓' : ''}`,
+  button(px + 30, 552, pw - 60, 46, `☼ DAILY DUEL — ${RIVALS[di].name}${dailyDone ? ' ✓' : ''}`,
     () => startDuel(di, { daily: true, seed: hashStr('daily-duel-' + today) }),
-    { color: '#38bdf8', fg: '#082f49', size: 17 });
-  text(ctx, 'Same shuffle for everyone today · win for the Daily Duelist badge', 880, 652, 13, '#57534e', 'center', 700);
-  button(28, 24, 150, 42, '← TITLE', () => { screen = 'title'; }, { color: '#fffbeb', fg: '#92400e', size: 15 });
-  button(1062, 24, 190, 42, `🏆 BADGES ${save.achievements.length}/${ACHIEVEMENTS.length}`, () => { screen = 'achievements'; }, { color: '#fffbeb', fg: '#92400e', size: 15 });
-  button(1062, 76, 190, 42, '🂡 CARD CODEX', () => { screen = 'codex'; }, { color: '#fffbeb', fg: '#166534', size: 15 });
+    { color: '#38bdf8', fg: '#082f49', size: 16 });
+  button(px + 30, 606, (pw - 70) / 2, 42, '⚓ DECKBUILDER', () => openDeckbuilder(), { color: '#fbbf24', fg: '#451a03', size: 14.5 });
+  button(px + 40 + (pw - 70) / 2, 606, (pw - 70) / 2, 42, '🂡 CODEX', () => { screen = 'codex'; }, { color: '#4ade80', fg: '#052e16', size: 14.5 });
+  button(px + 30, 654, pw - 60, 34, `🏆 BADGES ${save.achievements.length}/${ACHIEVEMENTS.length}`,
+    () => { screen = 'achievements'; }, { color: '#fffbeb', fg: '#92400e', size: 14 });
 }
 
 // ---------------- codex / achievements / help ----------------
 function drawCodex(t) {
   skyBackground(t);
-  textShadow(ctx, `CARD CODEX — ALL ${CARDS.length} CARDS`, 640, 40, 34, '#7c2d12');
+  textShadow(ctx, `CARD CODEX — ALL ${CARDS.length} CARDS`, 640, 38, 32, '#7c2d12');
   const filters = [['all', 'ALL SUITS'], ...Object.entries(SUITS).map(([k, s]) => [k, `${s.glyph} ${s.name.toUpperCase()}`])];
   filters.forEach(([k, label], i) => {
-    button(300 + i * 140, 62, 130, 38, label, () => { codexFilter = k; sfx.click(); },
+    button(300 + i * 140, 56, 130, 36, label, () => { codexFilter = k; codexPage = 0; sfx.click(); },
       { color: codexFilter === k ? '#f59e0b' : '#fffbeb', fg: '#7c2d12', size: 14 });
   });
   const list = CARDS.filter((c) => codexFilter === 'all' || c.suit === codexFilter);
-  const cols = codexFilter === 'all' ? 11 : 6;
-  const w = codexFilter === 'all' ? 104 : 150, h = codexFilter === 'all' ? 126 : 190, gapX = 8, gapY = 10;
-  const rows = Math.ceil(list.length / cols);
+  const perPage = 24, pages = Math.max(1, Math.ceil(list.length / perPage));
+  codexPage = clamp(codexPage, 0, pages - 1);
+  const pageList = list.slice(codexPage * perPage, codexPage * perPage + perPage);
+  const cols = 8, w = 140, h = 162, gapX = 8, gapY = 9;
   const totalW = cols * w + (cols - 1) * gapX;
-  const x0 = (W - totalW) / 2, y0 = rows > 2 ? 112 : 128;
-  list.forEach((c, i) => {
+  const x0 = (W - totalW) / 2, y0 = 104;
+  pageList.forEach((c, i) => {
     const x = x0 + (i % cols) * (w + gapX), y = y0 + ((i / cols) | 0) * (h + gapY);
     const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
-    drawCard(ctx, c, x, y, w, h, { t, lift: hover ? 6 : 0, selected: hover });
+    const seen = save.seenCards.includes(c.id);
+    drawCard(ctx, c, x, y, w, h, { t, lift: hover ? 6 : 0, selected: hover, dim: !seen && !hover });
+    if (seen) {
+      ctx.beginPath(); ctx.arc(x + w - 13, y + h - 13, 11, 0, 7);
+      ctx.fillStyle = '#16a34a'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      text(ctx, '✓', x + w - 13, y + h - 12.5, 12, '#ffffff');
+    }
   });
-  if (codexFilter !== 'all') {
-    const s = SUITS[codexFilter];
-    const blurb = { sun: 'Sun — swift attackers and direct light. Burn them down before noon.',
-      tide: 'Tide — guards, shields and card draw. The harbour always holds.',
-      thorn: 'Thorn — poison, healing and growing things. The garden bites back.',
-      star: 'Star — tricks, energy and falling comets. Wish carefully.' }[codexFilter];
-    panel(ctx, 340, 536, 600, 48, 24, 'rgba(255,251,235,.95)', s.color, 2.5);
-    text(ctx, blurb, 640, 561, 16, s.deep);
-    // keyword legend
-    let px = 250;
-    for (const k of Object.values(KEYWORDS)) px += pill(ctx, px, 602, `${k.label}: ${k.tip}`, 'rgba(255,251,235,.95)', '#44403c', 12.5) + 10;
+  // collection bar + pager
+  const seenN = save.seenCards.length;
+  text(ctx, `🗺 Collection: seen ${seenN}/${CARDS.length} in duels`, 250, 640, 15, '#166534', 'left');
+  panel(ctx, 250, 654, 380, 16, 8, 'rgba(255,255,255,.65)', null);
+  panel(ctx, 250, 654, Math.max(10, 380 * seenN / CARDS.length), 16, 8, '#22c55e', null);
+  if (pages > 1) {
+    button(700, 628, 110, 40, '← PREV', () => { codexPage = Math.max(0, codexPage - 1); sfx.click(); },
+      { disabled: codexPage === 0, color: '#fffbeb', fg: '#92400e', size: 14.5 });
+    text(ctx, `page ${codexPage + 1}/${pages}`, 880, 649, 15, '#57534e', 'center', 700);
+    button(950, 628, 110, 40, 'NEXT →', () => { codexPage = Math.min(pages - 1, codexPage + 1); sfx.click(); },
+      { disabled: codexPage >= pages - 1, color: '#fffbeb', fg: '#92400e', size: 14.5 });
+  } else if (codexFilter !== 'all') {
+    const blurb = { sun: 'Sun — swift attackers, rally banners, direct light.',
+      tide: 'Tide — guards, shields, frost and card draw.',
+      thorn: 'Thorn — poison, healing, echoes and growing things.',
+      star: 'Star — tricks, mirror wishes and falling meteors.' }[codexFilter];
+    text(ctx, blurb, 880, 649, 15, SUITS[codexFilter].deep, 'center', 700);
   }
-  button(28, 24, 150, 42, '← BACK', () => { screen = 'campaign'; }, { color: '#fffbeb', fg: '#92400e', size: 15 });
+  // keyword legend (two rows, nine keywords)
+  const kws = Object.values(KEYWORDS);
+  ctx.font = '800 12px Verdana, Geneva, sans-serif';
+  const kwTotal = kws.reduce((sum, k) => sum + ctx.measureText(k.label).width + 18 + 8, -8);
+  let kwx = 640 - kwTotal / 2;
+  for (const k of kws) kwx += pill(ctx, kwx, 684, k.label, 'rgba(255,251,235,.95)', '#44403c', 12) + 8;
+  button(28, 24, 130, 40, '← BACK', () => { screen = 'campaign'; }, { color: '#fffbeb', fg: '#92400e', size: 14.5 });
+  button(1122, 24, 130, 40, '⚓ DECK', () => openDeckbuilder(), { color: '#fbbf24', fg: '#451a03', size: 14.5 });
 }
+
+// ---------------- deckbuilder ----------------
+function openDeckbuilder() {
+  // working copy: current effective deck, clamped to deckbuilding rules
+  const counts = {};
+  deckEdit = [];
+  for (const id of playerDeckIds()) {
+    const def = CARD_BY_ID[id]; if (!def) continue;
+    const max = def.rarity === 'legend' ? 1 : 2;
+    if ((counts[id] || 0) >= max || deckEdit.length >= 40) continue;
+    counts[id] = (counts[id] || 0) + 1;
+    deckEdit.push(id);
+  }
+  screen = 'deckbuilder';
+  announce('Deckbuilder. Click cards to add copies, click deck rows to remove. Save a 30 to 40 card deck.');
+}
+function deckCounts(ids) {
+  const m = {};
+  for (const id of ids) m[id] = (m[id] || 0) + 1;
+  return m;
+}
+function drawDeckbuilder(t) {
+  skyBackground(t);
+  if (!deckEdit) deckEdit = playerDeckIds().slice(0, 40);
+  const counts = deckCounts(deckEdit);
+  textShadow(ctx, '⚓ DECKBUILDER', 452, 42, 36, '#7c2d12');
+  text(ctx, 'Click a card to add a copy (max 2, Legends 1) · click a deck row to remove · 30–40 cards to sail', 452, 72, 14.5, '#57534e', 'center', 700);
+  Object.entries(SUITS).forEach(([k, su], i) => {
+    const n = deckEdit.filter((id) => CARD_BY_ID[id].suit === k).length;
+    button(96 + i * 196, 88, 184, 40, `${su.glyph} ${su.name.toUpperCase()} (${n})`,
+      () => { deckSuit = k; sfx.click(); },
+      { color: deckSuit === k ? su.color : '#fffbeb', fg: deckSuit === k ? '#ffffff' : su.deep, size: 15.5 });
+  });
+  const list = CARDS.filter((c) => c.suit === deckSuit);
+  const cols = 6, w = 132, h = 154, gap = 8;
+  const x0 = 44, y0 = 140;
+  list.forEach((c, i) => {
+    const x = x0 + (i % cols) * (w + gap), y = y0 + ((i / cols) | 0) * (h + gap);
+    const n = counts[c.id] || 0;
+    const max = c.rarity === 'legend' ? 1 : 2;
+    const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
+    drawCard(ctx, c, x, y, w, h, { t, lift: hover ? 5 : 0, selected: n > 0, dim: n >= max && !hover });
+    if (n > 0) {
+      ctx.beginPath(); ctx.arc(x + w - 14, y + 14, 14, 0, 7);
+      ctx.fillStyle = '#16a34a'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
+      text(ctx, `×${n}`, x + w - 14, y + 14.5, 14, '#ffffff');
+    }
+    if (save.seenCards.includes(c.id)) text(ctx, '✓ seen', x + w / 2, y + h + 1, 0.1, 'rgba(0,0,0,0)');
+    buttons.push({ x, y, w, h, label: 'Add ' + c.name, disabled: n >= max || deckEdit.length >= 40,
+      action: () => { deckEdit.push(c.id); sfx.play(1); } });
+  });
+  // right analytics panel
+  const px = 892, pw = 364;
+  panel(ctx, px, 24, pw, 672, 22, 'rgba(255,251,235,.96)', '#f59e0b', 3);
+  const valid = deckEdit.length >= 30 && deckEdit.length <= 40;
+  textShadow(ctx, `YOUR DECK ${deckEdit.length}/40`, px + pw / 2, 56, 25, valid ? '#166534' : '#b91c1c');
+  text(ctx, valid ? '✓ ready to sail' : deckEdit.length < 30 ? `add ${30 - deckEdit.length} more cards` : 'too many cards',
+    px + pw / 2, 84, 14, '#78716c', 'center', 700);
+  // mana curve
+  text(ctx, 'ENERGY CURVE', px + pw / 2, 112, 13.5, '#92400e');
+  const curve = Array(10).fill(0);
+  for (const id of deckEdit) curve[Math.min(9, CARD_BY_ID[id].cost)]++;
+  const maxCurve = Math.max(1, ...curve);
+  curve.forEach((n, cost) => {
+    const bx = px + 34 + cost * 32, bh = 50 * n / maxCurve;
+    panel(ctx, bx, 182 - bh, 24, bh, 5, n ? '#0284c7' : 'rgba(120,113,108,.25)', null);
+    text(ctx, String(n), bx + 12, 172 - bh, 12.5, '#075985');
+    gem(ctx, bx + 12, 196, 9, '#0284c7');
+    text(ctx, String(cost), bx + 12, 196.5, 11, '#ffffff');
+  });
+  // suit split bar
+  let sx = px + 34;
+  for (const [k, su] of Object.entries(SUITS)) {
+    const n = deckEdit.filter((id) => CARD_BY_ID[id].suit === k).length;
+    const bw = deckEdit.length ? (pw - 68) * n / deckEdit.length : 0;
+    if (bw > 2) panel(ctx, sx, 218, bw, 18, 6, su.color, null);
+    if (bw > 34) text(ctx, `${su.glyph}${n}`, sx + bw / 2, 228, 12.5, '#ffffff');
+    sx += bw;
+  }
+  // deck list rows (click to remove one copy)
+  const distinct = Object.keys(counts).sort((a, b) =>
+    CARD_BY_ID[a].cost - CARD_BY_ID[b].cost || CARD_BY_ID[a].name.localeCompare(CARD_BY_ID[b].name));
+  text(ctx, `DECK LIST (${distinct.length} distinct) — click row to remove`, px + pw / 2, 256, 12.5, '#92400e');
+  distinct.slice(0, 15).forEach((id, i) => {
+    const c = CARD_BY_ID[id];
+    const y = 268 + i * 24;
+    const hover = mouse.x >= px + 24 && mouse.x <= px + pw - 24 && mouse.y >= y && mouse.y <= y + 22;
+    panel(ctx, px + 24, y, pw - 48, 22, 8, hover ? '#fecaca' : SUITS[c.suit].soft, SUITS[c.suit].color, 1.2);
+    gem(ctx, px + 42, y + 11, 9, '#0284c7');
+    text(ctx, String(c.cost), px + 42, y + 11.5, 11, '#ffffff');
+    text(ctx, `${SUITS[c.suit].glyph} ${c.name}${c.type === 'creature' ? ` ${c.atk}⚔/${c.hp}♥` : ' ✦'}`, px + 60, y + 11, 13, '#292524', 'left', 700);
+    text(ctx, `×${counts[id]}`, px + pw - 42, y + 11, 14, '#166534', 'right');
+    buttons.push({ x: px + 24, y, w: pw - 48, h: 22, label: 'Remove ' + c.name, disabled: false,
+      action: () => { const j = deckEdit.indexOf(id); if (j >= 0) deckEdit.splice(j, 1); sfx.click(); } });
+  });
+  if (distinct.length > 15) text(ctx, `…and ${distinct.length - 15} more distinct cards`, px + pw / 2, 268 + 15 * 24 + 6, 12.5, '#78716c', 'center', 700);
+  button(px + 30, 632, pw - 60, 48, valid ? '✓ SAVE & USE THIS DECK' : `SAVE (need 30–40, have ${deckEdit.length})`,
+    () => {
+      save.customDeck = deckEdit.slice();
+      persist(); unlock('custom-deck');
+      toast('⚓ Deck saved', `Your ${deckEdit.length}-card custom deck sets sail!`);
+      sfx.win(); screen = 'campaign';
+    }, { disabled: !valid, color: '#22c55e', fg: '#052e16', size: 16.5 });
+  button(44, 646, 200, 44, '↺ STARTER DECK', () => {
+    save.customDeck = null; persist(); openDeckbuilder();
+    toast('↺ Starter deck', 'Back to the 40-card starter + drafted cards.');
+  }, { color: '#fffbeb', fg: '#92400e', size: 14.5 });
+  button(258, 646, 200, 44, '✕ CLEAR ALL', () => { deckEdit = []; sfx.click(); },
+    { color: '#fecaca', fg: '#7f1d1d', size: 14.5 });
+  button(472, 646, 200, 44, '🗺 CAMPAIGN MAP', () => { screen = 'campaign'; },
+    { color: '#38bdf8', fg: '#082f49', size: 14.5 });
+  button(686, 646, 170, 44, '🂡 CODEX', () => { screen = 'codex'; },
+    { color: '#4ade80', fg: '#052e16', size: 14.5 });
+}
+
 function drawAchievements(t) {
   skyBackground(t);
   textShadow(ctx, `ACHIEVEMENTS ${save.achievements.length}/${ACHIEVEMENTS.length}`, 640, 52, 36, '#7c2d12');
   ACHIEVEMENTS.forEach((a, i) => {
-    const col = i % 4, row = (i / 4) | 0;
-    const x = 36 + col * 306, y = 92 + row * 100;
+    const col = i % 5, row = (i / 5) | 0;
+    const x = 28 + col * 246, y = 88 + row * 100;
     const got = save.achievements.includes(a.id);
-    panel(ctx, x, y, 292, 88, 16, got ? '#fffbeb' : 'rgba(231,229,228,.88)', got ? '#f59e0b' : '#d6d3d1', 2.5);
-    ctx.beginPath(); ctx.arc(x + 38, y + 44, 25, 0, 7);
+    panel(ctx, x, y, 234, 90, 16, got ? '#fffbeb' : 'rgba(231,229,228,.88)', got ? '#f59e0b' : '#d6d3d1', 2.5);
+    ctx.beginPath(); ctx.arc(x + 34, y + 45, 23, 0, 7);
     ctx.fillStyle = got ? '#f59e0b' : '#d6d3d1'; ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
-    text(ctx, got ? a.icon : '?', x + 38, y + 45, 24, '#ffffff');
-    text(ctx, a.name, x + 74, y + 28, 16.5, got ? '#292524' : '#78716c', 'left');
-    wrap(ctx, a.desc, x + 74, y + 54, 202, 12.5, '#78716c', 16, 700, 'left');
-    if (got) text(ctx, '✓', x + 266, y + 26, 22, '#16a34a');
+    text(ctx, got ? a.icon : '?', x + 34, y + 46, 22, '#ffffff');
+    text(ctx, a.name, x + 66, y + 28, 15, got ? '#292524' : '#78716c', 'left');
+    wrap(ctx, a.desc, x + 66, y + 52, 158, 12, '#78716c', 15, 700, 'left');
+    if (got) text(ctx, '✓', x + 212, y + 24, 20, '#16a34a');
   });
   button(28, 24, 150, 42, '← BACK', () => { screen = 'campaign'; }, { color: '#fffbeb', fg: '#92400e', size: 15 });
 }
@@ -841,19 +1192,25 @@ function drawHelp(t) {
     ['☀ Hero Power', 'Sunspire Spark: 2◆, deal 2 damage to the rival hero, once per turn (key P).'],
     ['👁 Intent', "The rival's hand is face-up, and the INTENT panel warns you about next"],
     ['', "turn's board damage, biggest spell and best play. Plan around it!"],
-    ['🌅 Omen', 'Every duel rolls an Omen (Solar Wind, Starfall, High Tide…) that bends'],
+    ['🌅 Omen', 'Every duel rolls one of 12 weather Omens (Monsoon, Frost Moon…)'],
     ['', 'the rules for both sides. It is shown in the sidebar all duel long.'],
-    ['🎁 Rewards', 'Win a campaign duel, then draft 1 of 3: a permanent Relic passive'],
-    ['', '(+life, cheaper Spark, Guard Banner…) or a card for your deck.'],
+    ['🎁 Rewards', 'Win a port duel, then draft 1 of 3: a permanent Relic passive'],
+    ['', '(14 to collect: Ward Stone, Seed Pouch, Chain Crown…) or a card.'],
+    ['⚓ Deckbuilder', 'Rebuild your deck from all 72 cards (30–40, max 2 copies,'],
+    ['', '1 Legend) with a live energy curve and suit analytics.'],
+    ['🗺 Collection', 'Every card you see in a duel joins your Codex collection.'],
     ['⌨ Keys', '1–8 select card · Enter play · Tab cycle attacker · ←/→ choose target · Space attack'],
     ['', 'E end turn · P hero power · H help · M mute · Esc cancel / pause'],
   ];
   lines.forEach(([k, v], i) => {
-    if (k) text(ctx, k, 250, 138 + i * 29, 16, '#b45309', 'left');
-    text(ctx, v, 420, 138 + i * 29, 15, '#44403c', 'left', 700);
+    if (k) text(ctx, k, 250, 132 + i * 26, 15.5, '#b45309', 'left');
+    text(ctx, v, 420, 132 + i * 26, 14.5, '#44403c', 'left', 700);
   });
-  let px = 250;
-  for (const k of Object.values(KEYWORDS)) px += pill(ctx, px, 640, `${k.label}: ${k.tip}`, '#fef3c7', '#92400e', 12) + 8;
+  const kwList = Object.values(KEYWORDS);
+  [kwList.slice(0, 3), kwList.slice(3, 6), kwList.slice(6)].forEach((row, ri) => {
+    let px = 252;
+    for (const k of row) px += pill(ctx, px, 588 + ri * 30, `${k.label}: ${k.tip}`, '#fef3c7', '#92400e', 11.5) + 8;
+  });
   button(28, 24, 150, 42, '← BACK', () => { screen = helpReturn; }, { color: '#fffbeb', fg: '#92400e', size: 15 });
   void t;
 }
@@ -895,6 +1252,63 @@ function drawHero(side, t) {
   text(ctx, `♻${side.discard}`, 118, pileY + 51, 13, '#ffffff');
   if (targetable) pill(ctx, p.x + 56, p.y - 14, '🎯 CLICK!', '#dc2626', '#ffffff', 14);
 }
+// Ambient weather matching the duel's Omen, drifting over the table felt.
+function drawWeather(t) {
+  const kind = duel.omen.weather || 'sun';
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 42, MAIN_W, H - 42); ctx.clip();
+  if (kind === 'rain') {
+    ctx.strokeStyle = 'rgba(186,230,253,.5)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    for (let i = 0; i < 46; i++) {
+      const x = ((i * 173 + t * 130) % (MAIN_W + 60)) - 30;
+      const y = 42 + ((i * 97 + t * 340) % (H - 42));
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 5, y + 15); ctx.stroke();
+    }
+  } else if (kind === 'snow') {
+    ctx.fillStyle = 'rgba(255,255,255,.85)';
+    for (let i = 0; i < 42; i++) {
+      const x = ((i * 211 + Math.sin(t + i) * 22 + MAIN_W) % MAIN_W);
+      const y = 42 + ((i * 83 + t * 46) % (H - 42));
+      ctx.beginPath(); ctx.arc(x, y, 2 + (i % 3), 0, 7); ctx.fill();
+    }
+  } else if (kind === 'embers') {
+    for (let i = 0; i < 38; i++) {
+      const x = (i * 167 + Math.sin(t * 1.4 + i * 2) * 26 + MAIN_W) % MAIN_W;
+      const y = H - ((i * 71 + t * 62) % (H - 42));
+      ctx.globalAlpha = 0.35 + 0.4 * Math.abs(Math.sin(t * 2 + i));
+      ctx.beginPath(); ctx.arc(x, y, 2.2 + (i % 3), 0, 7);
+      ctx.fillStyle = i % 3 ? '#fbbf24' : '#fb923c'; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (kind === 'leaves') {
+    for (let i = 0; i < 30; i++) {
+      const x = ((i * 197 + t * 58) % (MAIN_W + 40)) - 20;
+      const y = 42 + ((i * 113 + t * 40 + Math.sin(t * 2 + i) * 18) % (H - 42));
+      ctx.save(); ctx.translate(x, y); ctx.rotate(t * 1.6 + i);
+      ctx.beginPath(); ctx.ellipse(0, 0, 7, 3.6, 0, 0, 7);
+      ctx.fillStyle = i % 3 ? 'rgba(74,222,128,.65)' : 'rgba(251,191,36,.7)'; ctx.fill();
+      ctx.restore();
+    }
+  } else if (kind === 'stars') {
+    for (let i = 0; i < 34; i++) {
+      const x = (i * 181) % MAIN_W;
+      const y = 50 + ((i * 89 + t * 26) % (H - 90));
+      ctx.globalAlpha = 0.3 + 0.6 * Math.abs(Math.sin(t * 1.8 + i * 1.7));
+      star(ctx, x, y, 4 + (i % 3) * 1.6, '#e9d5ff');
+    }
+    ctx.globalAlpha = 1;
+  } else { // sun: slow golden motes
+    for (let i = 0; i < 30; i++) {
+      const x = (i * 157 + Math.sin(t * 0.7 + i) * 30 + MAIN_W) % MAIN_W;
+      const y = 50 + ((i * 101 + t * 18) % (H - 90));
+      ctx.globalAlpha = 0.25 + 0.4 * Math.abs(Math.sin(t + i));
+      ctx.beginPath(); ctx.arc(x, y, 2.6 + (i % 3), 0, 7);
+      ctx.fillStyle = '#fde047'; ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
 function drawDuel(t) {
   // table felt
   const g = ctx.createLinearGradient(0, 0, 0, H);
@@ -922,6 +1336,18 @@ function drawDuel(t) {
   text(ctx, duel.phase === 'player' ? '● YOUR MOVE' : duel.phase === 'enemy' ? '● RIVAL MOVING…' : duel.phase === 'mulligan' ? '● OPENING HAND' : '● DUEL OVER',
     1258, 22, 15, duel.phase === 'player' ? '#4ade80' : '#fca5a5', 'right');
 
+  // nine-port progress strip under the header
+  RIVALS.forEach((r, i) => {
+    const cx = 196 + i * 88, cy = 53;
+    if (i > 0) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2.5; ctx.setLineDash([2, 6]);
+      ctx.beginPath(); ctx.moveTo(cx - 88, cy); ctx.lineTo(cx, cy); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.beginPath(); ctx.arc(cx, cy, i === duel.rivalIdx ? 11 : 8, 0, 7);
+    ctx.fillStyle = save.stars[r.id] ? '#f59e0b' : i === duel.rivalIdx ? '#ef4444' : 'rgba(255,255,255,.35)';
+    ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    text(ctx, String(i + 1), cx, cy + 0.5, i === duel.rivalIdx ? 12 : 10, '#ffffff');
+  });
+  text(ctx, `PORT ${duel.rivalIdx + 1}/${RIVALS.length}`, 972, 54, 12.5, 'rgba(255,255,255,.85)', 'right');
+  drawWeather(t);
   drawHero(duel.enemy, t);
   drawHero(duel.player, t);
 
@@ -990,7 +1416,9 @@ function drawDuel(t) {
   if (spellTargeting) {
     const def = duel.player.hand[duel.targetingSpell]?.def;
     panel(ctx, 262, 292, 620, 44, 22, 'rgba(127,29,29,.95)', '#fca5a5', 2.5);
-    text(ctx, `🎯 ${def ? def.name : 'Spell'}: click an enemy creature or the rival hero (Esc cancels)`, 572, 315, 17, '#ffffff');
+    text(ctx, def && def.fx && def.fx.kind === 'buffOne'
+      ? `✦ ${def.name}: click one of YOUR creatures (Esc cancels)`
+      : `🎯 ${def ? def.name : 'Spell'}: click an enemy creature or the rival hero (Esc cancels)`, 572, 315, 17, '#ffffff');
   } else if (duel.selectedAttacker >= 0 && duel.phase === 'player') {
     const m = duel.player.board[duel.selectedAttacker];
     panel(ctx, 292, 292, 560, 44, 22, 'rgba(69,26,3,.95)', '#fde047', 2.5);
@@ -1067,17 +1495,17 @@ function drawSidebar(t) {
   energyRow(220, 'YOUR ◆', duel.player);
   // Omen + Relics panel
   panel(ctx, x, 234, w, 78, 14, 'rgba(255,251,235,.96)', duel.omen.color, 2.5);
-  text(ctx, `${duel.omen.icon} OMEN: ${duel.omen.name.toUpperCase()}`, x + w / 2, 250, 14, '#7c2d12');
+  text(ctx, `${duel.omen.icon} ${duel.omen.name.toUpperCase()}`, x + 8, 250, 13.5, '#7c2d12', 'left');
+  text(ctx, `✦ ${save.relics.length}/${RELICS.length}`, x + w - 8, 250, 12.5, '#92400e', 'right');
   wrap(ctx, duel.omen.desc, x + w / 2, 268, w - 18, 11.5, '#57534e', 14, 700);
   if (save.relics.length) {
-    save.relics.slice(0, 8).forEach((id, i) => {
+    save.relics.slice(0, 14).forEach((id, i) => {
       const r = RELIC_BY_ID[id]; if (!r) return;
-      const cx = x + 26 + i * 27, cy = 296;
-      ctx.beginPath(); ctx.arc(cx, cy, 12, 0, 7);
-      ctx.fillStyle = r.color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
-      text(ctx, r.icon, cx, cy + 0.5, 13, '#ffffff');
+      const cx = x + 17 + i * 16.2, cy = 296;
+      ctx.beginPath(); ctx.arc(cx, cy, 10.5, 0, 7);
+      ctx.fillStyle = r.color; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.8; ctx.stroke();
+      text(ctx, r.icon, cx, cy + 0.5, 11.5, '#ffffff');
     });
-    text(ctx, `${save.relics.length} RELIC${save.relics.length > 1 ? 'S' : ''}`, x + w - 8, 296, 11, '#92400e', 'right');
   } else {
     text(ctx, 'Win a campaign duel → draft a Relic!', x + w / 2, 296, 11.5, '#a8a29e', 'center', 700);
   }
@@ -1241,10 +1669,10 @@ function drawDraft(t) {
     button(660, 592, 300, 56, '🗺 CAMPAIGN MAP', () => { screen = 'campaign'; }, { color: '#38bdf8', fg: '#082f49', size: 18 });
   } else {
     const beaten = RIVALS.filter((r) => save.stars[r.id]).length;
-    const totalStars = Object.values(save.stars).reduce((a, b) => a + b, 0);
-    pill(ctx, 640 - 300, 582, `♛ Rivals beaten ${beaten}/6`, 'rgba(255,251,235,.95)', '#92400e', 14);
-    pill(ctx, 640 - 110, 582, `★ Stars ${totalStars}/18`, 'rgba(255,251,235,.95)', '#92400e', 14);
-    pill(ctx, 640 + 40, 582, `✦ Relics ${save.relics.length}/8 · Deck ${playerDeckIds().length}`, 'rgba(255,251,235,.95)', '#92400e', 14);
+    const rank = seasonRank();
+    pill(ctx, 640 - 330, 582, `♛ Ports beaten ${beaten}/${RIVALS.length}`, 'rgba(255,251,235,.95)', '#92400e', 14);
+    pill(ctx, 640 - 140, 582, `★ Stars ${rank.stars}/${rank.maxStars} · ${rank.name}`, 'rgba(255,251,235,.95)', '#92400e', 14);
+    pill(ctx, 640 + 90, 582, `✦ Relics ${save.relics.length}/${RELICS.length} · Deck ${playerDeckIds().length} · Seen ${save.seenCards.length}/${CARDS.length}`, 'rgba(255,251,235,.95)', '#92400e', 14);
     text(ctx, 'Keys 1 / 2 / 3 also pick · no wrong answer — build your deck your way', 640, 648, 15, '#57534e', 'center', 700);
   }
 }
@@ -1341,6 +1769,19 @@ function handleClick(x, y) {
   const eb = boardLayout(d.enemy);
   const heroP = heroPos(d.enemy);
   if (d.targetingSpell >= 0) {
+    const spellKind = d.player.hand[d.targetingSpell]?.def.fx?.kind;
+    if (spellKind === 'buffOne') {
+      const pb2 = boardLayout(d.player);
+      for (let i = 0; i < d.player.board.length; i++) {
+        const r = pb2[i];
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+          const idx = d.targetingSpell; d.targetingSpell = -1; d.selectedHand = -1;
+          playCard(d.player, idx, { kind: 'minion', side: d.player, inst: d.player.board[i] });
+          return;
+        }
+      }
+      d.targetingSpell = -1; d.selectedHand = -1; return;
+    }
     for (let i = 0; i < d.enemy.board.length; i++) {
       const r = eb[i];
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
@@ -1412,9 +1853,11 @@ function tryPlayFromHand(i) {
   const inst = d.player.hand[i]; if (!inst) return;
   const err = canPlay(d.player, inst);
   if (err) { banner(`✕ ${err.toUpperCase()}`, '#ef4444', 0.9); sfx.error(); d.selectedHand = i; return; }
-  if (inst.def.fx && inst.def.fx.kind === 'dmg') {
+  if (inst.def.fx && ['dmg', 'frost', 'buffOne'].includes(inst.def.fx.kind)) {
     d.targetingSpell = i; d.selectedHand = i; d.selectedAttacker = -1; sfx.click();
-    log(`🎯 Choose a target for ${inst.def.name}…`);
+    log(inst.def.fx.kind === 'buffOne'
+      ? `✦ Choose a friendly creature for ${inst.def.name}…`
+      : `🎯 Choose a target for ${inst.def.name}…`);
     return;
   }
   d.selectedHand = -1; d.selectedAttacker = -1;
@@ -1427,7 +1870,13 @@ window.addEventListener('keydown', (ev) => {
   if (screen === 'title' && (k === 'Enter' || k === ' ')) { screen = 'campaign'; return; }
   if (screen === 'draft' && draft && /^[1-3]$/.test(k)) { pickDraft(Number(k) - 1); return; }
   if (screen === 'help' && (k === 'Escape' || k === 'h' || k === 'H')) { screen = helpReturn; return; }
-  if ((screen === 'campaign' || screen === 'codex' || screen === 'achievements') && k === 'Escape') { screen = 'campaign'; return; }
+  if ((screen === 'campaign' || screen === 'codex' || screen === 'achievements' || screen === 'deckbuilder') && k === 'Escape') { screen = 'campaign'; return; }
+  if (screen === 'codex' && (k === 'ArrowRight' || k === 'ArrowLeft')) {
+    codexPage = Math.max(0, codexPage + (k === 'ArrowRight' ? 1 : -1)); return;
+  }
+  if (screen === 'deckbuilder' && /^[1-4]$/.test(k)) {
+    deckSuit = ['sun', 'tide', 'thorn', 'star'][Number(k) - 1]; return;
+  }
   if (screen !== 'duel' || !duel) return;
   const d = duel;
   if (k === 'h' || k === 'H') { helpReturn = 'duel'; screen = 'help'; return; }
@@ -1478,7 +1927,9 @@ window.addEventListener('keydown', (ev) => {
 
 // ---------------- screenshot staging (?shot=…) ----------------
 function stageDuel(rivalIdx, setup, omenId) {
-  save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil'];
+  save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal', 'chain-crown', 'ward-stone'];
+  save.seenCards = CARDS.map((c) => c.id);
+  save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1, thornmother: 1 };
   save.extraCards = ['sun-eclipse', 'star-nova'];
   startDuel(rivalIdx, { seed: 20261218, omen: omenId });
   const d = duel;
@@ -1500,38 +1951,54 @@ function stageDuel(rivalIdx, setup, omenId) {
 function stageShot(name) {
   if (name === 'title') { screen = 'title'; return; }
   if (name === 'campaign') {
-    save.unlocked = 5; save.stars = { pip: 3, marina: 3, bramble: 2, vesper: 2 };
-    save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil'];
-    save.wins = 9; save.bestScore = 6840; screen = 'campaign'; return;
+    save.unlocked = 9; save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1, thornmother: 1 };
+    save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal', 'chain-crown', 'ward-stone'];
+    save.wins = 21; save.losses = 6; save.duels = 27; save.streak = 4; save.bestStreak = 7;
+    save.bestScore = 9120; save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    save.achievements = ACHIEVEMENTS.slice(0, 19).map((a) => a.id);
+    screen = 'campaign'; return;
   }
-  if (name === 'codex') { codexFilter = 'all'; screen = 'codex'; return; }
+  if (name === 'codex') { codexFilter = 'all'; codexPage = 0; save.seenCards = CARDS.slice(0, 58).map((c) => c.id); screen = 'codex'; return; }
+  if (name === 'deckbuilder') {
+    save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal'];
+    openDeckbuilder(); deckSuit = 'star'; return;
+  }
+  if (name === 'achievements') {
+    save.achievements = ACHIEVEMENTS.slice(0, 19).map((a) => a.id);
+    screen = 'achievements'; return;
+  }
   if (name === 'draft') {
-    save.relics = ['dawn-charm', 'guard-banner'];
+    save.relics = ['dawn-charm', 'guard-banner', 'ember-sigil', 'sun-medal'];
     save.extraCards = ['sun-eclipse'];
-    save.unlocked = 5; save.stars = { pip: 3, marina: 3, bramble: 2, vesper: 2 };
-    draft = { rivalIdx: 3, picked: -1, choices: [
-      { kind: 'relic', id: 'ember-sigil' }, { kind: 'card', id: 'star-nova' }, { kind: 'relic', id: 'chain-link' }] };
+    save.unlocked = 8; save.stars = { pip: 3, marina: 3, bramble: 3, vesper: 2, solenne: 2, undertow: 2, brine: 1 };
+    save.seenCards = CARDS.slice(0, 58).map((c) => c.id);
+    draft = { rivalIdx: 6, picked: -1, choices: [
+      { kind: 'relic', id: 'ward-stone' }, { kind: 'card', id: 'star-titan' }, { kind: 'relic', id: 'chain-crown' }] };
     screen = 'draft'; return;
   }
   if (name === 'cover') {
-    stageDuel(4, (d, setSide) => {
-      setSide(d.player, 25, 34, 6, 6,
-        ['sun-flare', 'sun-lion', 'thorn-bloom', 'star-comet', 'sun-dragon', 'sun-herald'],
-        [['sun-phoenix', 4, { atk: 5 }], ['thorn-bear', 4, { bonusGuard: true }], ['tide-whale'], ['star-fox']], 16, 5);
-      setSide(d.enemy, 14, 32, 5, 6,
-        ['sun-queen', 'sun-dawn', 'sun-golem', 'sun-flare', 'thorn-bear'],
-        [['sun-lion', 2], ['sun-golem'], ['sun-fox'], ['sun-phoenix', 3]], 11, 6);
-      save.bestScore = 6840; d.score = 2840; d.chain = 2; d.chainSuit = 'sun'; d.cardsThisTurn = 2;
-      d.stats = { played: 11, damage: 18, kills: 4, maxChain: 2, lowestLife: 21, overkill: 0 };
-      d.log = ['☀ Omen: Solar Wind — Swift +1⚔',
-        '▦ Guard Banner: Honey Bear Guard+Shield',
-        '⚔ Ember Phoenix (5⚔) attacks Noon Lion!',
-        '⛓ Suit Chain ×2 — one more draws!',
-        '✸ Ember Sigil Spark hits Solenne: 14♥',
-        '👁 Intent: Queen of Noon next turn!'];
+    stageDuel(8, (d, setSide) => {
+      d.turn = 7;
+      setSide(d.player, 24, 34, 5, 7,
+        ['sun-banner', 'star-meteors', 'sun-paladin', 'tide-frost', 'star-unicorn', 'sun-blessing'],
+        [['sun-chariot', 3, { atk: 6 }], ['thorn-kirin'], ['star-sphinx'], ['tide-captain', 4], ['thorn-bat']],
+        21, 7);
+      setSide(d.enemy, 17, 38, 4, 7,
+        ['star-titan', 'star-nova', 'sun-queen', 'star-mirror', 'thorn-titan'],
+        [['star-unicorn', 4, { shield: true }], ['sun-paladin', 5], ['star-bat', 2], ['tide-deepserpent', 6], ['star-golem', 3]],
+        9, 8);
+      save.bestScore = 9120; d.score = 4860; d.chain = 3; d.chainSuit = 'sun'; d.cardsThisTurn = 3;
+      d.stats = { played: 15, damage: 21, kills: 6, maxChain: 3, lowestLife: 18, overkill: 0 };
+      d.log = ['☄ Omen: Meteor Shower — Star +Shield',
+        '⚑ Rally! Grove Kirin rallies the board +1⚔',
+        '⛓ Suit Chain ×3 (Sun) — bonus card drawn!',
+        '✸ Frenzy! Sun Chariot surges to 6⚔',
+        '◈ Ward Stone ready · 6 Relics active',
+        '👁 Intent: Eclipse Titan next turn!'];
       d.selectedAttacker = 0;
-      setTimeout(() => { floater(560, 210, '-5', '#dc2626', 42); burst(560, 250, '#fb923c', 20, 200); }, 30);
-    }, 'solar-wind');
+      setTimeout(() => { floater(430, 210, '-6', '#dc2626', 42); burst(430, 250, '#fb923c', 22, 200); floater(640, 300, 'CHAIN ×3!', '#f59e0b', 36); }, 30);
+    }, 'meteor-shower');
     return;
   }
   if (name === 'combo') {
@@ -1557,13 +2024,13 @@ function stageShot(name) {
     return;
   }
   if (name === 'win' || name === 'loss') {
-    stageDuel(name === 'win' ? 5 : 4, (d, setSide) => {
+    stageDuel(name === 'win' ? 8 : 4, (d, setSide) => {
       setSide(d.player, name === 'win' ? 22 : 0, 34, 3, 9, ['sun-dragon'], [['sun-queen'], ['tide-whale']], 6, 12);
-      setSide(d.enemy, name === 'win' ? 0 : 11, 34, 2, 9, ['tide-wave'], [['tide-kraken', 2]], 5, 13);
+      setSide(d.enemy, name === 'win' ? 0 : 11, 38, 2, 9, ['star-nova'], [['star-titan', 2]], 5, 13);
       d.turn = 11; d.phase = 'over'; d.score = name === 'win' ? 7340 : 3980;
     }, 'ember-storm');
     result = name === 'win'
-      ? { won: true, stars: 3, score: 7340, rival: RIVALS[5], rivalIdx: 5, turn: 11, lifeLeft: 22, maxLife: 34,
+      ? { won: true, stars: 3, score: 7340, rival: RIVALS[8], rivalIdx: 8, turn: 11, lifeLeft: 22, maxLife: 34,
           stats: { played: 19, damage: 34, kills: 8, maxChain: 4, lowestLife: 12, overkill: 3 },
           newAchievements: [ACHIEVEMENTS[2], ACHIEVEMENTS[21]], daily: false,
           omen: OMENS.find((o) => o.id === 'ember-storm'), relics: save.relics.slice(), reward: true }
@@ -1593,6 +2060,7 @@ function frame() {
   if (screen === 'title') drawTitle(t);
   else if (screen === 'campaign') drawCampaign(t);
   else if (screen === 'codex') drawCodex(t);
+  else if (screen === 'deckbuilder') drawDeckbuilder(t);
   else if (screen === 'achievements') drawAchievements(t);
   else if (screen === 'help') drawHelp(t);
   else if (screen === 'duel' && duel) drawDuel(t);
@@ -1616,6 +2084,8 @@ window.__game = {
   get save() { return save; },
   cards: CARDS.length, rivals: RIVALS.length, achievements: ACHIEVEMENTS.length,
   relics: RELICS.length, omens: OMENS.length,
+  get deckEdit() { return deckEdit; },
+  openDeckbuilder, seasonRank,
   get draft() { return draft; },
   intent: () => (duel ? rivalIntent() : null),
   openDraft, pickDraft,
