@@ -1,29 +1,27 @@
 // Sunspire Duel — an original duelling card game built for make.fun's
-// best-card-game contest. Climb a ladder of six rivals (Pip the Page,
-// Marina Mist, Old Bramble, Vesper Vale, Solenne Queen of Noon, and The
-// Undertow), each with a themed deck and a face-up hand you can read and
-// plan around. Forty-four invented cards across four suits (Sun, Tide,
-// Thorn, Star) — creatures with cost / attack / health and Guard, Shield,
-// Poison, Swift and Bloom keywords, plus damage, freeze, heal, draw and
-// buff spells — all painted procedurally on canvas (foxes, kraken, comet
-// moths, a honey bear who is the honey). Play same-suit cards back-to-back
-// to build a Suit Chain for bonus score and a bonus draw at x3; spend a
-// growing energy curve and a 2-energy hero power; watch the duel log,
-// life bars, deck/discard piles and floating damage. After every campaign
-// win, draft 1 of 3 rewards: a permanent Relic passive (eight to collect:
-// +life, bigger opening hand, cheaper/stronger Spark, Guard+Shield banner,
-// turn-start healing, doubled chain score) or a card added to your deck
-// for good. Every duel rolls an Omen (Solar Wind, High Tide, Bramble Rain,
-// Starfall, Ember Storm, Calm Dawn) that bends the rules for both sides,
-// and a Rival Intent telegraph reads their face-up hand and board to warn
-// of next turn's damage, biggest spell and best play (red LETHAL alarm
-// included). Campaign ladder with stars and unlocks, a date-seeded Daily
-// Duel, three difficulties, a 44-card codex with suit filters, 22
+// best-card-game contest. Sail the Nine Ports (Pip the Page to the Eclipse
+// Sovereign), each rival with a themed deck and a face-up hand you can read
+// and plan around. 72 invented cards across four suits (Sun, Tide, Thorn,
+// Star — 18 each) with nine keywords (Guard, Shield, Poison, Swift, Bloom,
+// Rally, Armor, Frenzy, Echo) and spells that blast, freeze, summon token
+// crews, rain random meteors, copy the rival's hand and discount your next
+// card — all painted procedurally on canvas. Play same-suit cards
+// back-to-back to build a Suit Chain for score and a bonus draw at x3;
+// spend a growing energy curve and a hero power; watch the duel log, life
+// bars, deck/discard piles and floating damage. After every campaign win,
+// draft 1 of 3 rewards: a permanent Relic passive (14 to collect) or a
+// card added to your deck for good. Every duel rolls one of 12 weather
+// Omens that bends the rules for both sides, with matching weather over
+// the table, and a Rival Intent telegraph reads their face-up hand and
+// board to warn of next turn's damage and biggest play (red LETHAL alarm
+// included). Nine-port campaign map with a season-rank record panel, a
+// Deckbuilder (30-40 cards, energy curve and suit analytics), a 72-card
+// collection codex, date-seeded Daily Duel, three difficulties, 30
 // achievements, opening-hand mulligan, synthesized WebAudio, full keyboard
-// + mouse play and a localStorage save. Title screen, campaign map, reward
-// draft screen, a table showing both hands and both boards with readable
-// costs/values, life totals, chain meter, Omen/Relics/Intent sidebar, and
-// distinct win and loss screens with score breakdowns.
+// + mouse play and a localStorage save. Title screen, campaign map,
+// deckbuilder, reward draft, a table showing both hands and both boards
+// with readable costs/values, life totals, chain meter, Omen/Relics/Intent
+// sidebar, and distinct win and loss screens with score breakdowns.
 // This entrypoint hands the static game/ folder in: it copies game/ and
 // screenshots/ to the output directory and writes dossier.json for the judge,
 // exactly as the kit below describes.
